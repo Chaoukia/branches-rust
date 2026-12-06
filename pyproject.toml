@@ -13,6 +13,7 @@ dependencies = [
     "scikit-learn>=1.4",
     "nltk>=3.8",
     "svgling>=0.4",
+    "branches-rs",
 ]
 
 [dependency-groups]
@@ -24,3 +25,7 @@ dev = [
 [tool.uv]
 # The sources in src/ are scripts run from that directory, not an installable package.
 package = false
+
+[tool.uv.sources]
+# The search, in Rust: built from rust/ with maturin (requires a Rust toolchain, see the README).
+branches-rs = { path = "rust" }

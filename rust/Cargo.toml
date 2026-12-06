@@ -1,0 +1,28 @@
+[package]
+name = "branches_rs"
+version = "0.1.0"
+edition = "2021"
+description = "Branches: Efficiently Seeking Optimal Sparse Decision Trees with AO*, the search in Rust."
+license = "MIT"
+
+[lib]
+name = "branches_rs"
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "branches"
+path = "src/bin/branches.rs"
+
+[features]
+# The Python extension module, built by maturin (see pyproject.toml).
+python = ["dep:pyo3"]
+
+[dependencies]
+hashbrown = { version = "0.17", default-features = false, features = ["inline-more"] }
+pyo3 = { version = "0.30", optional = true, features = ["extension-module"] }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+debug = "line-tables-only"

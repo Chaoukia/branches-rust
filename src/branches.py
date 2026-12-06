@@ -1,12 +1,222 @@
-import gc
+"""
+Branches: Efficiently Seeking Optimal Sparse Decision Trees with AO*.
+
+The search runs in Rust (the extension module branches_rs, built from rust/): this module only prepares the data,
+reports the progress of the search and retrieves, predicts with and plots the Decision Tree it returns.
+"""
+
+import warnings
+import numpy as np
 import svgling
-import argparse
-from branch_ordinal import *
-from branch_binary import *
-from branch_binary_multi import *
+from collections import deque
+from nltk import Tree
 from time import time
-from bit_vectors import check_mode
 from memory_usage import memory_report, memory_summary
+import branches_rs
+
+
+class Node:
+    """
+    Description
+    -----------------------
+    A node of the Decision Tree retrieved from the search graph.
+
+    Attributes
+    -----------------------
+    attribute_opt : Int, the splitting attribute, None for a leaf.
+    children      : Tuple of Nodes, the children indexed by the value of the splitting attribute, empty for a leaf.
+    pred          : Int, the predicted class.
+    depth         : Int, the depth of the node.
+    """
+
+    __slots__ = ('attribute_opt', 'children', 'pred', 'depth')
+
+    def __init__(self, attribute_opt, pred, depth):
+        self.attribute_opt = attribute_opt
+        self.children = ()
+        self.pred = pred
+        self.depth = depth
+
+
+class Root:
+    """The root of the search graph, as seen from Python: whether the search is complete."""
+
+    def __init__(self, search):
+        self._search = search
+
+    @property
+    def complete(self):
+        return self._search.root_complete()
+
+
+class Lattice:
+    """
+    Description
+    -----------------------
+    The Decision Tree of the search graph: retrieval of its leaves, prediction and plotting.
+    """
+
+    def __init__(self, search, encoding, categories, n_attributes):
+        """
+        Attributes & Parameters
+        -----------------------
+        search       : branches_rs.Search, the search graph.
+        encoding     : String in {'ordinal', 'binary', 'multi'}.
+        categories   : List of Ints, the number of categories of each attribute (2 for the binary encodings).
+        n_attributes : Int, the number of attributes.
+        """
+
+        self.search = search
+        self.encoding = encoding
+        self.attributes_categories = dict(enumerate(categories))
+        self.root = Root(search)
+        offsets = np.cumsum([0] + list(categories)).tolist()
+        self.literal_of_bit = [(attribute, value) for attribute in range(n_attributes) for value in range(categories[attribute])]
+        assert len(self.literal_of_bit) == offsets[-1]
+        self._tree = None
+
+    def tree(self):
+        """
+        Description
+        --------------
+        The root of the Decision Tree, retrieved from the search graph once per search.
+
+        Returns
+        --------------
+        Node, the root of the Decision Tree.
+        """
+
+        if self._tree is None:
+            tree = self.search.tree()
+            nodes = [Node(None if attribute < 0 else attribute, pred, depth) for attribute, _, pred, depth in tree]
+            for node, (_, children, _, _) in zip(nodes, tree):
+                node.children = tuple(nodes[c] for c in children)
+            self._tree = nodes[0]
+
+        return self._tree
+
+    def infer(self):
+        """
+        Description
+        --------------
+        Retrieve the terminal branches of the optimal DT.
+
+        Returns
+        --------------
+        branches : List, the leaves of the optimal DT.
+        splits   : Int, the number of splits in the optimal DT.
+        """
+
+        branches = []
+        splits = 0
+        queue = deque([self.tree()])
+        while queue:
+            node = queue.popleft()
+            if node.attribute_opt is None:
+                branches.append(node)
+            else:
+                splits += 1
+                queue.extend(node.children)
+
+        return branches, splits
+
+    def predict(self, X):
+        """
+        Description
+        --------------
+        Predict the class of example X.
+
+        Parameters
+        --------------
+        X : 1D np.array, the example we want to classify.
+
+        Returns
+        --------------
+        Int, the predicted class of X.
+        """
+
+        node = self.tree()
+        while node.attribute_opt is not None:
+            category = X[node.attribute_opt]
+            if 0 <= category < len(node.children):
+                node = node.children[category]
+            else:
+                warnings.warn("The input " + str(X) + " could not be properly sorted into a leaf because the value " + str(category) + " of feature "
+                              + str(node.attribute_opt) + " was not observed during training.")
+                return node.pred
+
+        return node.pred
+
+    def build_string_node(self, node, show_classes):
+        """
+        Description
+        --------------
+        Build string representation (with parentheses) of the optimal subtree rooted at node.
+        """
+
+        if node.attribute_opt is None:
+            return ('Y=' + str(node.pred) + ' ') if show_classes else ''
+
+        string = ''
+        for category, child in enumerate(node.children):
+            string += '(X_' + str(node.attribute_opt) + '=' + str(category) + ' ' + self.build_string_node(child, show_classes) + ') '
+
+        return string
+
+    def build_string_node_compact(self, node, show_classes):
+        """
+        Description
+        --------------
+        Build a compact string representation (with parentheses) of the optimal subtree rooted at node: the categories
+        leading to identical subtrees are grouped.
+        """
+
+        if node.attribute_opt is None:
+            return ('Y=' + str(node.pred) + ' ') if show_classes else ''
+
+        dict_subtrees = {category: self.build_string_node_compact(child, show_classes) for category, child in enumerate(node.children)}
+        string = ''
+        while dict_subtrees:
+            category = next(iter(dict_subtrees))
+            subtree_category = dict_subtrees.pop(category)
+            categories_string = str(category)
+            for category_ in list(dict_subtrees):
+                if dict_subtrees[category_] == subtree_category:
+                    categories_string += ',' + str(category_)
+                    dict_subtrees.pop(category_)
+
+            string += '(X_' + str(node.attribute_opt) + '=' + '{' + categories_string + '} ' + subtree_category + ') '
+
+        return string
+
+    def build_string(self, show_classes=True, compact=False):
+        if compact:
+            return '( ' + self.build_string_node_compact(self.tree(), show_classes) + ')'
+
+        return '( ' + self.build_string_node(self.tree(), show_classes) + ')'
+
+    def plot_tree(self, show_classes=True, compact=False):
+        """
+        Returns
+        --------------
+        nltk tree object, visualize the optimal Decision Tree.
+        """
+
+        return Tree.fromstring(self.build_string(show_classes, compact))
+
+
+class SearchGraphSize:
+    """The size of the search graph, as len(alg.dict_branches) with the Python implementation."""
+
+    def __init__(self, search):
+        self._search = search
+
+    def __len__(self):
+        return self._search.n_branches()
+
+    def clear(self):
+        self._search.release()
+
 
 class Branches:
     """
@@ -14,96 +224,49 @@ class Branches:
     -----------------------
     Class describing the Search algorithm.
     """
-    
+
     def __init__(self, data, encoding='ordinal', max_depth=np.inf, bit_vectors='none'):
         """
         Description
         -----------------------
-        Constructor of class Search.
+        Constructor of class Branches.
 
         Attributes & Parameters
         -----------------------
-        data     : 2D np.array, data matrix, the last column is the class vector.
+        data        : 2D np.array of ints, data matrix, the last column is the class vector.
         encoding    : String in {'ordinal', 'binary', 'multi'}.
                        - 'ordinal': For multiclass classification of ordinally encoded data.
                        - 'binary' : For binary classification of binary encoded data.
                        - 'multi'  : For multiclass classification of binary encoded data.
         max_depth   : Int, the maximum depth of the Decision Tree.
-        bit_vectors : String in {'none', 'packed'}, how the bit vectors (the data contained in each branch) are stored.
-                       Both options lead to the exact same search, they only trade memory for computation.
-                       - 'none'   : No bit vector is stored, a branch's bit vector is recomputed from its literals when the branch
-                                    is expanded. The most memory efficient option.
-                       - 'packed' : The bit vectors of the branches that may still be expanded are stored packed, 1 bit per example.
-                                    Avoids the recomputation at the cost of n/8 bytes per such branch, where n is the number of examples.
+        bit_vectors : 'none', the only storage option of the bit vectors: the bit vector of a branch is recomputed from
+                      its literals when the branch is expanded, which costs much less than the expansion itself.
         """
-        
-        check_mode(bit_vectors)
+
+        if bit_vectors != 'none':
+            raise ValueError("bit_vectors must be 'none': the Rust implementation recomputes the bit vectors of the branches, "
+                             "which is cheaper than storing them.")
+        if encoding not in ('ordinal', 'binary', 'multi'):
+            raise ValueError("encoding must be 'ordinal' or 'binary' or 'multi'.")
+
+        data = np.ascontiguousarray(data, dtype=np.int64)
         self.data = data
         self.n_total = data.shape[0]
         self.encoding = encoding
         self.max_depth = max_depth
         self.bit_vectors = bit_vectors
+        n_attributes = data.shape[1] - 1
         if encoding == 'ordinal':
-            categories = [len(set(data[:, j])) for j in range(data.shape[1]-1)]
-            attributes_categories = dict(zip(range(len(categories)), categories))   # Python ints: the ids of the branches read '(3, 1)' rather than '(np.int64(3), 1)'.
-            self.lattice = Lattice(attributes_categories, self.n_total, max_depth, data, bit_vectors)
-            
-        elif encoding == 'binary':
-            attributes = set(range(data.shape[1]-1))
-            self.lattice = LatticeBinary(attributes, self.n_total, max_depth, data, bit_vectors)
-            
-        elif encoding == 'multi':
-            K = len(set(data[:, -1]))
-            attributes = set(range(data.shape[1]-1))
-            self.lattice = LatticeMulti(attributes, self.n_total, K, max_depth, data, bit_vectors)
-            
+            categories = [len(set(data[:, j].tolist())) for j in range(n_attributes)]
         else:
-            raise ValueError("encoding must be 'ordinal' or 'binary' or 'multi'.")
+            categories = [2] * n_attributes
 
-        self.dict_branches = self.lattice.dict_branches
+        rust_max_depth = None if max_depth == np.inf else max(0, int(np.ceil(max_depth)))   # depth < max_depth.
+        self.search = branches_rs.Search(data.tobytes(), data.shape[0], data.shape[1], encoding, rust_max_depth)
+        self.lattice = Lattice(self.search, encoding, categories, n_attributes)
+        self.dict_branches = SearchGraphSize(self.search)
 
-    def solve_ordinal(self, lambd, n=1000, print_iter=100, time_limit=600):
-        """
-        Description
-        -----------------------
-        Search for the optimal Decision Tree.
-        Parameters
-        -----------------------
-        lambd      : Float in ]0, 1[, the complexity parameter.
-        n          : Int, maximum number of iterations.
-        print_iter : Int, number of iterations between two prints. Each print reports the memory used by the process
-                     and the swap used by the system (see module memory_usage).
-        time_limit : Int, Time limit in number of seconds.
-        """
-        
-        start_time = time()
-        self.lattice.root.evaluate(self.data[:, -1], lambd, self.n_total)
-        i=1
-        while (i <= n) and (not self.lattice.root.complete):
-            branch, path, literals = self.lattice.select()
-            if branch.complete:
-                self.lattice.backpropagate(path, lambd)
-            else:
-                self.lattice.expand(branch, self.data, lambd, literals)
-                self.lattice.backpropagate(path, lambd)
-                
-            if i%print_iter == 0:
-                print('Iteration %d | %s' %(i, memory_report()))
-                if time() - start_time > time_limit:
-                    print('Time Out.')
-                    return i
-                
-            i += 1
-            
-        if i < n:
-            print('The search finished after %d iterations.' %i)
-            return i
-            
-        else:
-            print('The search is still incomplete.')
-            return i
-        
-    def solve_binary(self, lambd, n=1000, print_iter=100, time_limit=600):
+    def solve(self, lambd, n=1000, print_iter=100, time_limit=600, memory_limit=None):
         """
         Description
         -----------------------
@@ -111,113 +274,64 @@ class Branches:
 
         Parameters
         -----------------------
-        lambd      : Float in [0, 1], the complexity parameter.
-        n          : Int, maximum number of iterations.
-        print_iter : Int, number of iterations between two prints. Each print reports the memory used by the process
-                     and the swap used by the system (see module memory_usage).
-        time_limit : Int, Time limit in number of seconds.
-        """
-        
-        start_time = time()
-        self.lattice.initialise(self.data, lambd)
-        i=1
-        while (i <= n) and (not self.lattice.root.complete):
-            branch, path, literals = self.lattice.select()
-            branch_parent = path[-2]
-            _, value_complete, attribute, children, key = branch_parent.queue[0]   # The tuple in the queue that includes branch.
-            branch_sibling = branch_parent.children[attribute][1 - key]
-            if branch.complete:
-                # If the sibling is not complete and has not been expanded yet.
-                if (not branch_sibling.complete) and (not branch_sibling.children):
-                    literals_sibling = literals[:-1] + [(attribute, 1 - key)]
-                    self.lattice.expand(branch_sibling, path[-2], self.data, lambd, literals_sibling)
-                    
-                self.lattice.backpropagate(path, lambd)
+        lambd        : Float in ]0, 1[, the complexity parameter.
+        n            : Int, maximum number of iterations, None for no maximum (only the time and memory limits stop
+                       the search).
+        print_iter   : Int, number of iterations between two prints. Each print reports the memory used by the process
+                       and the swap used by the system (see module memory_usage).
+        time_limit   : Int, Time limit in number of seconds, checked at each print.
+        memory_limit : Float or None, the search stops, as at the time limit, once the memory used by the process
+                       exceeds this number of GB (checked every 100 iterations).
 
-            else:
-                self.lattice.expand(branch, path[-2], self.data, lambd, literals)
-                # If the sibling is not complete and has not been expanded yet.
-                if (not branch_sibling.complete) and (not branch_sibling.children):
-                    literals_sibling = literals[:-1] + [(attribute, 1 - key)]
-                    self.lattice.expand(branch_sibling, path[-2], self.data, lambd, literals_sibling)
-                    
-                self.lattice.backpropagate(path, lambd)
-                
-            if i%print_iter == 0:
-                print('Iteration %d | %s' %(i, memory_report()))
-                if time() - start_time > time_limit:
-                    print('Time Out.')
-                    return i
-                
-            i += 1
-            
-        if i < n:
-            print('The search finished after %d iterations.' %i)
-            return i
-            
-        else:
-            print('The search is still incomplete.')
-            return i
-
-    def solve(self, lambd, n=1000, print_iter=100, time_limit=600):
-        """
-        Description
+        Returns
         -----------------------
-        Search for the optimal Decision Tree.
-
-        Parameters
-        -----------------------
-        lambd      : Float in [0, 1], the complexity parameter.
-        n          : Int, maximum number of iterations.
-        print_iter : Int, number of iterations between two prints. Each print reports the memory used by the process
-                     and the swap used by the system (see module memory_usage).
-        time_limit : Int, Time limit in number of seconds.
+        Int, the number of iterations.
         """
 
-        # The search creates millions of objects but no reference cycles: they are all freed by reference counting.
-        # The cyclic garbage collector, which periodically traverses all of them, is therefore pure overhead
-        # (25-45% of the runtime): it is disabled during the search and restored afterwards.
-        gc_enabled = gc.isenabled()
-        gc.disable()
+        def progress(i):
+            print('Iteration %d | %s' % (i, memory_report()))
+
+        memory_limit = None if memory_limit is None else int(memory_limit * 1024**3)
+        if n is None:
+            n = np.inf
         try:
-            if self.encoding == 'ordinal':
-                return self.solve_ordinal(lambd, n, print_iter, time_limit)
-
-            elif (self.encoding == 'binary') or (self.encoding == 'multi'):
-                return self.solve_binary(lambd, n, print_iter, time_limit)
-
+            i, status = self.search.solve(float(lambd), int(min(n, 2**63 - 1)), int(print_iter), float(time_limit), memory_limit, progress)
         finally:
-            if gc_enabled:
-                gc.enable()
-            
+            self.lattice._tree = None   # The search graph changed: retrieve the Decision Tree again.
+
+        self.status = status
+        if status == 'timeout':
+            print('Time Out.')
+            return i
+
+        if status == 'memory':
+            print('Memory limit reached.')
+            return i
+
+        if i < n:
+            print('The search finished after %d iterations.' %i)
+        else:
+            print('The search is still incomplete.')
+
+        return i
+
     def reinitialise(self):
         """
         Description
         --------------
-        Clear the memo.
-        
-        Parameters
-        --------------
-        
-        Returns
-        --------------
+        Release the search graph. The Decision Tree already retrieved remains available.
         """
-        
-        self.dict_branches.clear()
-            
+
+        self.lattice.tree()
+        self.search.release()
+
     def infer(self):
         """
         Description
         --------------
         Retrieve the terminal branches of the optimal DT.
-        
-        Parameters
-        --------------
-        
-        Returns
-        --------------
         """
-        
+
         return self.lattice.infer()
 
     def predict(self, X):
@@ -225,11 +339,11 @@ class Branches:
         Description
         --------------
         Predict the classes of the examples in the data matrix X.
-        
+
         Parameters
         --------------
         X : 2D np.array, its rows are the examples we want to classify.
-        
+
         Returns
         --------------
         1D np.array, the predicted classes of the rows in data matrix X.
@@ -240,46 +354,34 @@ class Branches:
             preds[i] = self.lattice.predict(X[i, :])
 
         return preds
-    
+
     def plot_tree(self, show_classes=True, compact=False):
         """
         Description
         --------------
         Plot the optimal Decision Tree.
-        
+
         Parameters
         --------------
         show_classes : Boolean, whether to show the predicted classes or not.
-        compact      : Boolean, whether to collapse the DT or not.
-        
+        compact      : Boolean, whether to collapse the DT or not (ordinal encoding only).
+
         Returns
         --------------
         nltk tree object, visualize the optimal Decision Tree.
         """
 
-        if self.encoding == 'ordinal':
-            return self.lattice.plot_tree(show_classes, compact)
-
-        else:
-            return self.lattice.plot_tree(show_classes)
+        return self.lattice.plot_tree(show_classes, compact and self.encoding == 'ordinal')
 
     def save_tree(self, show_classes=True, file_name='tree.svg'):
         """
         Description
         --------------
-        Plot the decision tree.
-        
-        Parameters
-        --------------
-        show_classes : Boolean, whether to show the predicted classes or not.
-        file_name    : String, name of the file where to store the tree.
-        
-        Returns
-        --------------
+        Save the plot of the decision tree in ../trees/.
         """
 
         tree = self.lattice.plot_tree(show_classes)
-        svgling.draw_tree(tree).saveas("../trees/"+file_name, pretty=True) 
+        svgling.draw_tree(tree).saveas("../trees/"+file_name, pretty=True)
 
 def retrieve_depth(branches):
     d = 0
@@ -289,10 +391,10 @@ def retrieve_depth(branches):
 
     return d
 
-def summary(data, lambd=0.01, n=5000000, print_iter=10000, time_limit=300, encoding='ordinal', max_depth=np.inf, show_classes=True, compact=True, bit_vectors='none'):
+def summary(data, lambd=0.01, n=None, print_iter=10000, time_limit=300, encoding='ordinal', max_depth=np.inf, show_classes=True, compact=True, bit_vectors='none', memory_limit=None):
     alg = Branches(data, encoding, max_depth, bit_vectors)
     start_time = time()
-    iterations = alg.solve(lambd, n=n, print_iter=print_iter, time_limit=time_limit)
+    iterations = alg.solve(lambd, n=n, print_iter=print_iter, time_limit=time_limit, memory_limit=memory_limit)
     print('Execution time        : %.4f' %(time() - start_time))
     print('Number of iterations  : %d' %iterations)
     print('Memory at the end     : %s' %memory_summary())
@@ -307,4 +409,3 @@ def summary(data, lambd=0.01, n=5000000, print_iter=10000, time_limit=300, encod
     tree = alg.plot_tree(show_classes, compact)
     alg.reinitialise()
     return tree
-
