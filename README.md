@@ -374,15 +374,3 @@ The first table below reports, for each experiment, the number of iterations, th
 | balance-o | 0.7132 | 0.7132 | 0.7632 | 0.7632 | 10 | 10 |
 | balance | 0.7664 † | **0.7692** | 0.8064 † | 0.8192 | 8 † | 10 |
 | balance-f | 0.6732 | 0.6732 | 0.7232 | 0.7232 | 10 | 10 |
-
-## Empirical Evaluation
-
-Branches optimises the regularised accuracy $\mathcal{H}_{\lambda}\left( T\right) = \textrm{Accuracy}\left( T\right) - \lambda \mathcal{S}\left( T\right)$, where $\mathcal{S}\left( T\right)$ is the number of splits (internal nodes) of Decision Tree $T$ and $\lambda \in \left] 0, 1 \right[$ is a penalty parameter. The table below summarises the empirical comparison between Branches and the state of the art. For more information about the experimental setup, please refer to Section 5 and Appendix H in [Branches: Efficiently Seeking Optimal Sparse Decision Trees via AO*](https://arxiv.org/abs/2406.02175) .
-
-<p align="center">
-<img align="center" src="Tables.png", width=1000 height=auto/>
-</p>
-
-
-
-
