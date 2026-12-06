@@ -5,6 +5,7 @@
 pub mod arena;
 pub mod binary;
 pub mod bits;
+pub mod crew;
 pub mod data;
 pub mod engine;
 pub mod graph;

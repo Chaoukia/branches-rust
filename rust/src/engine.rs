@@ -17,6 +17,27 @@ pub struct Limits {
     pub time_limit: f64,
     /// The search stops once the memory of the process exceeds this number of bytes (checked every 100 iterations).
     pub memory_limit: Option<u64>,
+    /// 0: the serial search (one selection path per iteration). k >= 1 (usize::MAX: no limit, all the tips): batch search, each iteration (round) selects
+    /// up to k leaves of the best partial solution tree, expands them, then backpropagates level by level (see
+    /// Stepper::step_batch). With k = 1, the batch search is the serial one.
+    pub batch: usize,
+    /// Batch search: number of threads planning the expansions of a round (0: as many as cores).
+    pub threads: usize,
+}
+
+/// Numbers of the THREADS threads whose parallel runtime is estimated by Stats::rounds_threads.
+pub const THREADS: [u64; 4] = [2, 4, 8, 12];
+
+/// Counters of a search, to evaluate batch selection.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Stats {
+    /// Number of expansions.
+    pub expansions: u64,
+    /// Number of leaves selected (expanded tips and complete branches reached), batch search only.
+    pub leaves: u64,
+    /// Sum over the rounds of ceil(expansions of the round / threads), for each number of THREADS: the number of
+    /// expansion steps of a parallel search with that many threads, if all expansions took the same time.
+    pub rounds_threads: [u64; 4],
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -62,6 +83,8 @@ pub enum Event {
 pub trait Stepper {
     fn root_complete(&self) -> bool;
     fn step(&mut self);
+    /// One round of the batch search, selecting up to k leaves.
+    fn step_batch(&mut self, k: usize);
     fn n_nodes(&self) -> usize;
     /// Bytes allocated at once by the growths of the search's tables that may happen within the next `headroom`
     /// new branches (see Graph::pending_growth).
@@ -89,7 +112,11 @@ pub fn run<S: Stepper>(s: &mut S, lim: &Limits, cb: &mut dyn FnMut(Event) -> boo
                 }
             }
         }
-        s.step();
+        if lim.batch == 0 {
+            s.step();
+        } else {
+            s.step_batch(lim.batch);
+        }
         if i & 1023 == 0 && !cb(Event::Tick) {
             return SolveResult { iterations: i, status: Status::Interrupted };
         }
@@ -141,6 +168,14 @@ pub trait Engine {
     /// The Decision Tree: the optimal attributes followed from the root; the root is node 0.
     fn tree(&self) -> Vec<TreeNode>;
     fn export(&self) -> Vec<NodeExport>;
+    fn stats(&self) -> Stats;
+}
+
+/// Accounts the expansions of a round in the counters of the estimated parallel runtime.
+pub fn count_round(stats: &mut Stats, expansions: u64) {
+    for (r, t) in stats.rounds_threads.iter_mut().zip(THREADS) {
+        *r += expansions.div_ceil(t);
+    }
 }
 
 /// Builds the search for the data, with identifiers of the smallest supported width.

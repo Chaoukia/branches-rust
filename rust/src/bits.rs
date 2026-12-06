@@ -136,3 +136,30 @@ pub fn first(a: &[u64]) -> Option<usize> {
     }
     None
 }
+
+/// A fast hasher for branch indices (the sets of the rounds of the batch search): std's default hasher (SipHash) is
+/// built for untrusted keys and costs several times more.
+#[derive(Default, Clone, Copy)]
+pub struct IndexHasher(u64);
+
+impl std::hash::Hasher for IndexHasher {
+    #[inline(always)]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    #[inline(always)]
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 = fold_mul(self.0 ^ b as u64, 0x9e37_79b9_7f4a_7c15);
+        }
+    }
+
+    #[inline(always)]
+    fn write_u32(&mut self, x: u32) {
+        self.0 = fold_mul(self.0 ^ x as u64, 0x9e37_79b9_7f4a_7c15);
+    }
+}
+
+/// A set of branch indices.
+pub type IndexSet = hashbrown::HashSet<u32, std::hash::BuildHasherDefault<IndexHasher>>;

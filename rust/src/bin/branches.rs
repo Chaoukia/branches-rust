@@ -1,6 +1,10 @@
 //! Command-line runner of the search, without Python, for benchmarking and profiling.
 //!
-//! Usage: branches <data.txt> <encoding> <lambd> [n=5000000] [time_limit=300] [print_iter=10000] [memory_limit_gb]
+//! Usage: branches <data.txt> <encoding> <lambd> [n=0] [time_limit=300] [print_iter=10000] [memory_limit_gb=0] [batch=0] [threads=0]
+//!
+//! n = 0: no maximum number of iterations; memory_limit_gb = 0: no memory limit; batch = 0: serial search, batch = k:
+//! batch search selecting up to k leaves per round, batch = -1: all the tips (see engine::Limits::batch); threads: of
+//! the batch search, 0 for as many as cores.
 //!
 //! The data file holds one example per line, integers separated by spaces, the class in the last column (the format
 //! of data/preprocessed). Prints one JSON line with the result.
@@ -13,7 +17,7 @@ use std::time::Instant;
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.len() < 4 {
-        eprintln!("Usage: {} <data.txt> <encoding> <lambd> [n] [time_limit] [print_iter] [memory_limit_gb]", args[0]);
+        eprintln!("Usage: {} <data.txt> <encoding> <lambd> [n] [time_limit] [print_iter] [memory_limit_gb] [batch] [threads]", args[0]);
         std::process::exit(2);
     }
     let text = std::fs::read_to_string(&args[1]).expect("cannot read the data file");
@@ -27,11 +31,15 @@ fn main() {
     let encoding = Encoding::parse(&args[2]).unwrap();
     let lambd: f64 = args[3].parse().unwrap();
     let arg = |i: usize, default: f64| args.get(i).map_or(default, |s| s.parse().unwrap());
+    let n = arg(4, 0.0) as u64;
+    let memory_limit_gb = arg(7, 0.0);
     let lim = Limits {
-        n: arg(4, 5e6) as u64,
+        n: if n == 0 { u64::MAX } else { n },
         time_limit: arg(5, 300.0),
         print_iter: arg(6, 10000.0) as u64,
-        memory_limit: args.get(7).map(|s| (s.parse::<f64>().unwrap() * 1024f64.powi(3)) as u64),
+        memory_limit: (memory_limit_gb > 0.0).then(|| (memory_limit_gb * 1024f64.powi(3)) as u64),
+        batch: if arg(8, 0.0) < 0.0 { usize::MAX } else { arg(8, 0.0) as usize },
+        threads: arg(9, 0.0) as usize,
     };
 
     let data = Data::new(&values, n_rows, n_cols, encoding).unwrap();
@@ -52,9 +60,15 @@ fn main() {
     let leaves: Vec<&TreeNode> = tree.iter().filter(|t| t.attribute.is_none()).collect();
     let splits = tree.len() - leaves.len();
     let depth = leaves.iter().map(|t| t.depth).max().unwrap_or(0);
+    let stats = engine.stats();
     println!(
-        "{{\"iterations\": {}, \"status\": \"{}\", \"complete\": {}, \"runtime\": {:.4}, \"nodes\": {}, \"objective\": {}, \"accuracy\": {}, \"splits\": {}, \"leaves\": {}, \"depth\": {}, \"footprint_gb\": {:.3}}}",
+        "{{\"batch\": {}, \"threads\": {}, \"iterations\": {}, \"expansions\": {}, \"selected\": {}, \"rounds_threads\": {:?}, \"status\": \"{}\", \"complete\": {}, \"runtime\": {:.4}, \"nodes\": {}, \"objective\": {}, \"accuracy\": {}, \"splits\": {}, \"leaves\": {}, \"depth\": {}, \"footprint_gb\": {:.3}}}",
+        if lim.batch == usize::MAX { -1 } else { lim.batch as i64 },
+        lim.threads,
         result.iterations,
+        stats.expansions,
+        stats.leaves,
+        stats.rounds_threads,
         result.status.as_str(),
         engine.root_complete(),
         runtime,

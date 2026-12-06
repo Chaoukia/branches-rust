@@ -266,7 +266,7 @@ class Branches:
         self.lattice = Lattice(self.search, encoding, categories, n_attributes)
         self.dict_branches = SearchGraphSize(self.search)
 
-    def solve(self, lambd, n=1000, print_iter=100, time_limit=600, memory_limit=None):
+    def solve(self, lambd, n=1000, print_iter=100, time_limit=600, memory_limit=None, batch=0, threads=0):
         """
         Description
         -----------------------
@@ -282,6 +282,11 @@ class Branches:
         time_limit   : Int, Time limit in number of seconds, checked at each print.
         memory_limit : Float or None, the search stops, as at the time limit, once the memory used by the process
                        exceeds this number of GB (checked every 100 iterations).
+        batch        : Int, 0 for the serial search; k >= 1 for the batch search, whose iterations (rounds) select up to
+                       k leaves of the best partial solution tree, expand them in parallel, and backpropagate level by
+                       level (with k = 1, it is the serial search); -1 for all the tips of the best partial solution tree.
+        threads      : Int, number of threads expanding the tips of a round in the batch search, 0 for as many as cores.
+                       The search does not depend on it.
 
         Returns
         -----------------------
@@ -295,7 +300,7 @@ class Branches:
         if n is None:
             n = np.inf
         try:
-            i, status = self.search.solve(float(lambd), int(min(n, 2**63 - 1)), int(print_iter), float(time_limit), memory_limit, progress)
+            i, status = self.search.solve(float(lambd), int(min(n, 2**63 - 1)), int(print_iter), float(time_limit), memory_limit, progress, int(batch), int(threads))
         finally:
             self.lattice._tree = None   # The search graph changed: retrieve the Decision Tree again.
 

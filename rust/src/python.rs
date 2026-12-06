@@ -38,7 +38,7 @@ impl Search {
 
     /// Runs the search. progress(i) is called every print_iter iterations, before the time limit is checked.
     /// Returns (i, status) with status in {'complete', 'incomplete', 'timeout', 'memory', 'interrupted'}.
-    #[pyo3(signature = (lambd, n, print_iter, time_limit, memory_limit=None, progress=None))]
+    #[pyo3(signature = (lambd, n, print_iter, time_limit, memory_limit=None, progress=None, batch=0, threads=0))]
     fn solve(
         &mut self,
         py: Python<'_>,
@@ -48,6 +48,8 @@ impl Search {
         time_limit: f64,
         memory_limit: Option<u64>,
         progress: Option<Py<PyAny>>,
+        batch: i64,
+        threads: usize,
     ) -> PyResult<(u64, &'static str)> {
         let engine = self.engine()?;
         let mut error: Option<PyErr> = None;
@@ -67,7 +69,8 @@ impl Search {
                 }
             }
         };
-        let lim = Limits { n, print_iter, time_limit, memory_limit };
+        let batch = if batch < 0 { usize::MAX } else { batch as usize }; // -1: all the tips.
+        let lim = Limits { n, print_iter, time_limit, memory_limit, batch, threads };
         let result = engine.solve(lambd, &lim, &mut cb);
         if let Some(e) = error {
             return Err(e);
@@ -78,6 +81,12 @@ impl Search {
     /// Whether the root is complete, i.e. the search proved the optimality of its Decision Tree.
     fn root_complete(&mut self) -> PyResult<bool> {
         Ok(self.engine()?.root_complete())
+    }
+
+    /// Counters of the search: (expansions, leaves selected, estimated parallel rounds for 2, 4, 8 and 12 threads).
+    fn stats(&mut self) -> PyResult<(u64, u64, Vec<u64>)> {
+        let s = self.engine()?.stats();
+        Ok((s.expansions, s.leaves, s.rounds_threads.to_vec()))
     }
 
     /// Number of branches in the search graph.
