@@ -14,6 +14,7 @@ of the repository; their outputs go to `benchmarks/output/` (ignored by git), un
 | `validate.sh` | Validates a change against the original implementation and a baseline commit: identity of the whole final search graph on 32 experiments in both bit vector modes, memory on the heaviest experiments, runtime on mid-sized and large runs. macOS (zsh). |
 | `summarize.py` | Summary of a `validate.sh` run. |
 | `identity.py` | Fingerprint of the result and of every node of the final search graph, for a given source directory (Python or Rust implementation). |
+| `batch_sweep.py`, `batch_report.py`, `batch_compare.py` | Batch search (`solve(batch=k, threads=t)`): sweep of the batch size on the experiments with the Rust command-line runner (peak memory with `/usr/bin/time -l`), with a progress bar; report of its validity (same objective as the serial search), work (expansions), rounds and estimated parallel speedup; comparison with the serial search on the full experiments (tables of the main README, `results/batch_comparison.csv`). |
 | `memory.py`, `runtime.py`, `runtime_teardown.py` | Memory of the search graph and peak RSS; best-of-k runtime of `solve()`; runtime of `solve()` and of the teardown of the search graph. |
 
 `stepwise.py`, `memory.py` and `validate.sh` measure the steps of the memory-efficiency work on the Python
@@ -31,6 +32,17 @@ cd ..
 uv run python benchmarks/compare_full.py --out benchmarks/output/full_rust.jsonl --limit_gb 18 --graceful --original_ref main --labels python,rust
 uv run python benchmarks/report_full.py benchmarks/output/full_rust.jsonl
 ```
+The batch search was validated and compared with the serial search as follows (`identity.py --batch 1` must match the
+serial search; `batch_sweep.py` with one thread simulates the parallel search exactly, which the runs with threads must
+reproduce):
+```
+cd benchmarks && uv run python identity.py --src ../src --batch 1 $SPECS > output/id_rust_batch1.jsonl && diff output/id_python.jsonl output/id_rust_batch1.jsonl && cd ..
+uv run python benchmarks/batch_sweep.py --out benchmarks/output/batch_sweep.jsonl                  # 1 thread, batch 0 to 256
+uv run python benchmarks/batch_report.py benchmarks/output/batch_sweep.jsonl
+uv run python benchmarks/batch_sweep.py --out benchmarks/output/batch_full.jsonl --batches 0 4 16 -1 --threads 4 --all --memory_limit_gb 18
+uv run python benchmarks/batch_compare.py benchmarks/output/batch_full.jsonl --markdown --csv results/batch_comparison.csv
+```
+
 The Rust search can also be run without Python, with the command-line runner of `rust/` (one JSON line per run):
 ```
 cargo run --release --manifest-path rust/Cargo.toml -- data/preprocessed/nursery.txt multi 0.01
