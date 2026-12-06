@@ -4,7 +4,8 @@ Fingerprint of the result and of the whole final search graph of Branches, for a
 For each experiment spec (name or name:iterations), prints one JSON line with the iterations, the solution (splits,
 leaves, accuracy, objective, tree) and a hash of every node of the final search graph (id, values, status, best
 attribute, prediction). Two implementations explore the same search if their lines are equal.
-Ids are put in a canonical form so that implementations with different id formats can be compared.
+Ids are put in a canonical form so that implementations with different id formats can be compared; with the Rust
+implementation, the branches are those exported by the search graph (branches_rs.Search.export).
 """
 import sys, os, io, re, json, hashlib, argparse, contextlib, gc
 p = argparse.ArgumentParser()
@@ -39,10 +40,17 @@ for spec in args.specs:
     branches, splits = alg.lattice.infer()
     acc = float(((alg.predict(data[:, :-1]) == data[:, -1]).sum()) / alg.n_total)
     h = hashlib.sha256()
-    for key, b in sorted(((literals(k, alg.lattice), b) for k, b in alg.dict_branches.items()), key=lambda kb: kb[0]):
-        h.update(repr((key, float(b.value), float(b.value_greedy), float(b.value_terminal) if b.value_terminal is not None else None,
-                       b.complete, b.terminal, None if b.attribute_opt is None else int(b.attribute_opt),
-                       None if args.no_children else bool(b.children), int(b.pred))).encode())
+    if hasattr(alg, 'search'):   # Rust implementation: the branches exported from the search graph.
+        nodes = ((tuple(sorted(alg.lattice.literal_of_bit[l] for l in lits)), (value, value_greedy, value_terminal, complete, terminal,
+                  None if opt < 0 else opt, children, pred)) for lits, value, value_greedy, value_terminal, complete, terminal, opt, children, pred in alg.search.export())
+    else:
+        nodes = ((literals(k, alg.lattice), (float(b.value), float(b.value_greedy), float(b.value_terminal) if b.value_terminal is not None else None,
+                  b.complete, b.terminal, None if b.attribute_opt is None else int(b.attribute_opt), bool(b.children), int(b.pred)))
+                 for k, b in alg.dict_branches.items())
+    for key, fields in sorted(nodes, key=lambda kb: kb[0]):
+        if args.no_children:
+            fields = fields[:6] + (None,) + fields[7:]
+        h.update(repr((key,) + fields).encode())
     tree = alg.lattice.build_string()
     print(json.dumps(dict(dataset=name, n=int(n), iterations=it, splits=splits, leaves=len(branches), accuracy=repr(acc),
                           objective=repr(acc - a['lambd'] * splits), nodes=len(alg.dict_branches),

@@ -4,11 +4,13 @@ Source code for the Algorithm Branches described in [Branches: Efficiently Seeki
 
 ## Installation
 
+The search of Branches is implemented in Rust (in ```rust/```), and exposed to Python as the extension module ```branches_rs```; the Python code (```src/```) prepares the data, runs the search and retrieves, evaluates and plots the Decision Tree. Building the extension requires a Rust toolchain (Rust 1.80 or later), installed for example with [rustup](https://rustup.rs) or with Homebrew on macOS (```brew install rust```).
+
 Dependencies are managed with [uv](https://docs.astral.sh/uv/) and declared in ```pyproject.toml```. The environment runs Python 3.14 (pinned in ```.python-version```); Python 3.12 or later is supported. After [installing uv](https://docs.astral.sh/uv/getting-started/installation/), run the following from the root of the repository:
 ```
 uv sync
 ```
-This command installs Python 3.14 if it is missing, creates a virtual environment in ```.venv``` and installs the exact package versions locked in ```uv.lock```. Jupyter, needed for the tutorial notebook, is installed too; use ```uv sync --no-dev``` to skip it.
+This command installs Python 3.14 if it is missing, creates a virtual environment in ```.venv```, installs the exact package versions locked in ```uv.lock```, and compiles the Rust extension (with [maturin](https://www.maturin.rs), in release mode). Jupyter, needed for the tutorial notebook, is installed too; use ```uv sync --no-dev``` to skip it. After a change of the Rust sources, ```uv sync``` recompiles the extension.
 
 Commands are then run inside this environment by prefixing them with ```uv run```, as in the examples below. Alternatively, activate the environment once with ```source .venv/bin/activate``` and use ```python``` directly.
 
@@ -19,20 +21,29 @@ To add or upgrade a dependency, use ```uv add <package>``` or ```uv lock --upgra
     ├── data                         # Data used for benchmarking.
     │   └── preprocessed             # Text files containing the preprocessed data.
     │       └── preprocessing.py     # .py script preprocessing the data.
-    ├── benchmarks                   # Validation and comparison of the memory-efficient implementation (see benchmarks/README.md).
+    ├── benchmarks                   # Validation and comparison of the implementations (see benchmarks/README.md).
     ├── results                      # Results of the experiments.
     │   ├── experiments.csv          # .csv file summarising the main experiments.
-    │   └── memory_efficiency_comparison.csv  # Comparison of the original and current implementations.
-    ├── src                          # Source files.
-    │   ├── branch_ordinal.py        # Source file for classification problems with ordinally encoded data.
-    │   ├── branch_binary.py         # Source file for binary classification problems with binary data.
-    │   ├── branch_binary_multi.py   # Source file for classification problems with binary data.
-    │   ├── branches.py              # Source file for the Branches algorithm.
-    │   ├── bit_vectors.py           # Storage options of the bit vectors of the branches.
+    │   ├── memory_efficiency_comparison.csv  # Comparison of the original and memory-efficient Python implementations.
+    │   └── rust_comparison.csv      # Comparison of the Python and Rust implementations.
+    ├── rust                         # The search of Branches, in Rust (Python extension module branches_rs).
+    │   ├── src
+    │   │   ├── ordinal.rs           # Search for classification problems with ordinally encoded data.
+    │   │   ├── binary.rs            # Search for classification problems with binary data (binary and multiclass).
+    │   │   ├── graph.rs             # The branches, their evaluation and the memo.
+    │   │   ├── data.rs              # The data, as packed bit vectors.
+    │   │   ├── bits.rs              # Identifiers of the branches and bit vector operations.
+    │   │   ├── arena.rs             # Storage of the branches.
+    │   │   ├── heap.rs              # Queues of the branches.
+    │   │   ├── engine.rs            # Main loop of the search, retrieval of the Decision Tree.
+    │   │   ├── memory.rs            # Memory used by the process, for the memory limit.
+    │   │   ├── python.rs            # The Python module branches_rs.
+    │   │   └── bin/branches.rs      # Command-line runner, without Python (benchmarking, profiling).
+    │   ├── Cargo.toml               # Rust package.
+    │   └── pyproject.toml           # Python package of the extension (built with maturin).
+    ├── src                          # Python source files.
+    │   ├── branches.py              # The Branches algorithm: runs the search, retrieves, evaluates and plots the Decision Tree.
     │   ├── memory_usage.py          # Memory used by the process and swap used, for progress reports.
-    │   ├── attribute_masks.py       # Remaining attributes of the branches, as bitmasks.
-    │   ├── memory_profile.py        # Memory profiling of the search graph.
-    │   ├── class_counts.py          # Class counts of the branches with numpy.
     │   ├── experiments.py           # Source file for running the main experiments.
     │   ├── train.py                 # Source file for training Branches.
     │   └── tutorial.ipynb           # Tutorial .ipynb notebook.
@@ -106,19 +117,17 @@ svgling.draw_tree(tree)
 
 In a notebook, ```svgling.draw_tree(tree)``` displays the tree. To save it as an SVG file instead, use ```svgling.draw_tree(tree).saveas('tree.svg', pretty=True)```.
 
-### Storage of bit vectors
-
-Each branch contains a subset of the training data, represented by a bit vector (the indicator vector of the examples the branch contains). Since Branches keeps every explored branch in memory, how these bit vectors are stored matters on large datasets. The parameter ```bit_vectors``` of ```Branches``` offers two options, which lead to the exact same search and solution:
-- ```bit_vectors='none'``` (default): no bit vector is stored. A branch's bit vector is recomputed from its conjunction of rules when the branch is expanded. This is the most memory efficient option, and its computational overhead is small.
-- ```bit_vectors='packed'```: the bit vectors of the branches that may still be expanded are stored packed, with 1 bit per example, which avoids recomputing them at the cost of $n/8$ bytes per such branch, $n$ being the number of examples.
-
-```python
-alg = Branches(data, bit_vectors='packed')
-```
-
 ### Monitoring memory
 
 Every ```print_iter``` iterations, ```solve``` prints the memory used by the process and the swap used by the system, for example ```Iteration 20000 | Memory: 0.40 GB | Swap used: 0.00 GB```. When the memory approaches the RAM of the machine, macOS starts compressing memory and swapping, which slows the search down considerably, while Linux usually kills the process. Swap used growing during a run is the sign that the search has started swapping. On macOS the memory reported is the physical footprint of the process (as in Activity Monitor), on Linux its resident set size.
+
+To avoid this, ```solve``` accepts a memory limit in GB: the search stops once the memory used by the process exceeds it (checked every 100 iterations), as at the time limit, and the best Decision Tree found so far is returned.
+
+```python
+alg.solve(lambd=0.01, n=None, print_iter=10000, time_limit=300, memory_limit=16)
+```
+
+The search can be interrupted with Ctrl-C (or the stop button of Jupyter); it can also be continued by calling ```solve``` again, for example after a time out.
 
 The tutorial notebook ```src/tutorial.ipynb``` contains more examples on how to use Branches, especially with its micro-optimisation techniques that allow for significant computational gains. Open it with:
 ```
@@ -134,7 +143,7 @@ cd src
 uv run python train.py --path ../data/preprocessed/monk1.txt --lambd 0.01 --encoding binary --path_tree ../trees/monk1-tree.svg
 ```
 
-The script prints a summary that includes the objective, accuracy, number of splits and depth of the retrieved solution, along with the number of iterations and the runtime of Branches to terminate. The script also saves an SVG file of the solution in ```trees/monk1-tree.svg``` . The arguments are documented in ```src/train.py```; for example, ```--bit_vectors packed``` selects the storage option of the bit vectors.
+The script prints a summary that includes the objective, accuracy, number of splits and depth of the retrieved solution, along with the number of iterations and the runtime of Branches to terminate. The script also saves an SVG file of the solution in ```trees/monk1-tree.svg``` . The arguments are documented in ```src/train.py```.
 
 ### Important note:
 
@@ -162,13 +171,107 @@ cd src
 uv run python experiments.py
 ```
 
-The results are summarised and saved in ```results/experiments.csv```, and the tree of each experiment is saved in ```trees/```; both overwrite the files included in the repository. The full run takes about an hour, since several experiments reach the time limit of 5 minutes. These experiments build very large search graphs and can use several gigabytes of memory. Add ```--bit_vectors packed``` to store packed bit vectors instead of recomputing them (see [Storage of bit vectors](#storage-of-bit-vectors)).
+The results are summarised and saved in ```results/experiments.csv```, and the tree of each experiment is saved in ```trees/```; both overwrite the files included in the repository. Each search is stopped by the time limit of 5 minutes, and by nothing else: the number of iterations is not limited. Several experiments (krvskp, lymph, lymph-f) build search graphs that exhaust the memory of any machine within a minute: set a memory limit below the RAM of the machine with ```--memory_limit``` (in GB), e.g. ```uv run python experiments.py --memory_limit 16```; the full run then takes a few minutes.
 
-## Memory efficiency
+## Rust implementation
+
+The search of Branches (selection, expansion, backpropagation, the memo of the branches) is implemented in Rust, in ```rust/```; Python only prepares the data, reports the progress, and retrieves, evaluates and plots the Decision Tree. The Rust implementation is a port of the Python one (branch ```main```), faithful down to the floating-point operations: the values are computed with the same operations in the same order, and ties are broken in the same way. It therefore explores exactly the same search graph: on 32 experiments (all the experiments of ```src/experiments.py```, the largest ones capped in iterations), every branch of the final search graph has the same values, status, optimal attribute, children and prediction in both implementations (```benchmarks/identity.py```), and so does every Decision Tree.
+
+Its efficiency comes from the following techniques, none of which changes the search:
+
+- **Branches are plain structs.** A branch holds its identifier, two values (```value```, ```value_greedy```), its number of examples, the number of examples of its predicted class, the index of its expansion, its optimal attribute, its prediction and two flags: 40 bytes with up to 64 literals (attribute, value), 56 bytes with up to 192. No object header, no boxed floats, no dictionaries nor tuples: a Python branch took 650 to 750 bytes. Its depth, remaining attributes and value of the terminal action are not stored: they follow from its identifier and its counts.
+- **The memo stores 4-byte indices.** The branches are stored in an arena, by value, in fixed-size chunks (growing the arena never copies them), and the memo is a [SwissTable](https://docs.rs/hashbrown) hash table of their indices, the identifiers being read from the arena. When the memo grows, it is rebuilt by reading the arena sequentially rather than in the random order of its buckets.
+- **The queues are compact heaps.** Each split is a 24-byte entry (binary encodings) or a 32-byte one (ordinal encoding) holding the indices of its children. With the binary encodings, the sum of the values of the complete children is not stored but recomputed when needed: the value of a complete branch never changes, and a sum of at most two terms does not depend on the order of the additions.
+- **Bit vectors are packed, 64 examples per word.** The bit vector of a branch is recomputed at its expansion, as the AND of the indicator vectors of its literals, and the class counts of each child are population counts of its AND with the indicator vector of each class: no copy of the data, no numpy call on small arrays. Storing the bit vectors (the former ```bit_vectors='packed'``` option) is no longer worthwhile: recomputing one costs a few word operations per literal, far less than the expansion, while storing it costs $n/8$ bytes per branch.
+- **No Python during the search.** ```solve``` is a single call into Rust, which calls back into Python only to print the progress; the Decision Tree is retrieved once the search is over.
+- **A memory limit that stops the search gracefully.** ```solve(memory_limit=...)``` stops the search, as the time limit does, once the memory of the process exceeds the limit, checked every 100 iterations, and returns the best Decision Tree found so far. The check anticipates the growth of the memo, the only sudden jump of the memory (its old and new tables coexist during the growth): the search stops before the jump would exceed the limit rather than after.
+
+### Comparison with the Python implementation
+
+The Python implementation (branch ```main```) and the Rust implementation were run on all the experiments of ```src/experiments.py```, each in its own process, with a time limit of 5 minutes, a memory limit of 18 GB and no limit on the number of iterations; like the time limit, the memory limit stops the search, and the best Decision Tree found so far is returned (Python 3.14, on an Apple M4 Pro Mac with 24 GB of RAM). The peak memory is the physical footprint of the process, including about 0.18 GB for the Python interpreter and the imported packages. The results are in ```results/rust_comparison.csv```; they can be reproduced with ```benchmarks/compare_full.py``` (see ```benchmarks/README.md```). A dagger (†) marks a run stopped by the memory limit.
+
+- **Validity.** The 28 experiments that terminate with both implementations return exactly the same Decision Tree (objective, accuracy, number of splits, leaves and depth) after the same number of iterations, as the search graphs are identical.
+- **Runtime.** On these experiments, the Rust implementation is 12 to 66 times faster (25 times on average, geometric mean over the runs of more than 0.05 s): for instance 47.4 s to 3.1 s on tictactoe, 75.9 s to 5.4 s on balance and 45.5 s to 0.7 s on mushroom.
+- **Memory.** On the experiments that need more than 1 GB, the Rust implementation needs 5 to 8 times less memory (7.5 to 11 times less for the search graph itself, without the 0.18 GB of the interpreter): for instance 10.73 GB to 1.45 GB on tictactoe, 11.48 GB to 1.42 GB on balance.
+- **Experiments that the Python implementation could not finish.** With 18 GB, the Python implementation could not finish 4 experiments. The Rust implementation terminates on mushroom-f in 7.4 s with 3.8 GB, and proves the optimality of its Decision Tree. On krvskp, lymph and lymph-f, it also reaches the memory limit, within 40 to 47 s, but after 9 to 11 times more iterations (2.3, 3.4 and 5.5 million against 0.25, 0.33 and 0.53 million), and finds better Decision Trees on lymph (0.8357 against 0.8322) and lymph-f (0.8189 against 0.8154).
+
+| Dataset | Iterations (python) | Iterations (rust) | Runtime (python) | Runtime (rust) | Peak memory (python) | Peak memory (rust) |
+|---|---|---|---|---|---|---|
+| monk1-o | 61 | 61 | 0.002 s | 0.000 s | 0.18 GB | 0.18 GB |
+| monk1 | 146 | 146 | 0.006 s | 0.000 s | 0.18 GB | 0.18 GB |
+| monk1-l | 117 | 117 | 0.003 s | 0.000 s | 0.18 GB | 0.18 GB |
+| monk1-f | 2,125 | 2,125 | 0.035 s | 0.002 s | 0.18 GB | 0.18 GB |
+| monk2-o | 1,198 | 1,198 | 0.014 s | 0.000 s | 0.18 GB | 0.18 GB |
+| monk2 | 60,611 | 60,611 | 1.6 s | 0.059 s | 0.51 GB | 0.21 GB |
+| monk2-f | 28,968 | 28,968 | 0.370 s | 0.020 s | 0.22 GB | 0.18 GB |
+| monk3-o | 157 | 157 | 0.004 s | 0.000 s | 0.18 GB | 0.18 GB |
+| monk3 | 14,807 | 14,807 | 0.395 s | 0.015 s | 0.29 GB | 0.19 GB |
+| monk3-f | 3,026 | 3,026 | 0.045 s | 0.002 s | 0.19 GB | 0.18 GB |
+| tictactoe-o | 3,339 | 3,339 | 0.097 s | 0.002 s | 0.18 GB | 0.18 GB |
+| tictactoe | 812,608 | 812,608 | 47.4 s | 3.1 s | 10.73 GB | 1.45 GB |
+| tictactoe-f | 74,627 | 74,627 | 2.3 s | 0.099 s | 0.72 GB | 0.23 GB |
+| careval-o | 579 | 579 | 0.012 s | 0.000 s | 0.18 GB | 0.18 GB |
+| careval | 456,452 | 456,452 | 19.3 s | 1.2 s | 3.64 GB | 0.55 GB |
+| careval-f | 108,640 | 108,640 | 2.7 s | 0.119 s | 0.58 GB | 0.22 GB |
+| nursery-o | 195 | 195 | 0.021 s | 0.001 s | 0.18 GB | 0.18 GB |
+| nursery | 166,044 | 166,044 | 13.3 s | 1.1 s | 2.97 GB | 0.46 GB |
+| nursery-f | 48,063 | 48,063 | 2.2 s | 0.158 s | 0.61 GB | 0.22 GB |
+| mushroom-o | 6 | 6 | 0.012 s | 0.000 s | 0.19 GB | 0.19 GB |
+| mushroom | 36,823 | 36,823 | 45.5 s | 0.692 s | 4.79 GB | 0.80 GB |
+| mushroom-f | 178,299 † | 298,181 | 171.3 s † | 7.4 s | 18.00 GB | 3.81 GB |
+| krvskp | 245,599 † | 2,251,199 † | 95.4 s † | 39.5 s † | 18.00 GB | 18.00 GB |
+| zoo-o | 1,456 | 1,456 | 0.104 s | 0.002 s | 0.19 GB | 0.18 GB |
+| zoo | 39,199 | 39,199 | 3.7 s | 0.107 s | 1.41 GB | 0.29 GB |
+| zoo-f | 4,659 | 4,659 | 0.215 s | 0.007 s | 0.25 GB | 0.18 GB |
+| lymph-o | 16,154 | 16,154 | 1.7 s | 0.030 s | 0.41 GB | 0.21 GB |
+| lymph | 325,399 † | 3,359,899 † | 65.7 s † | 38.3 s † | 18.00 GB | 17.22 GB |
+| lymph-f | 526,699 † | 5,504,299 † | 61.4 s † | 46.7 s † | 18.00 GB | 17.31 GB |
+| balance-o | 178 | 178 | 0.003 s | 0.000 s | 0.18 GB | 0.18 GB |
+| balance | 1,993,643 | 1,993,643 | 75.9 s | 5.4 s | 11.48 GB | 1.42 GB |
+| balance-f | 676,149 | 676,149 | 17.4 s | 1.1 s | 1.89 GB | 0.37 GB |
+
+| Dataset | Objective (python) | Objective (rust) | Accuracy (python) | Accuracy (rust) | Splits (python) | Splits (rust) |
+|---|---|---|---|---|---|---|
+| monk1-o | 0.9000 | 0.9000 | 1.0000 | 1.0000 | 10 | 10 |
+| monk1 | 0.9400 | 0.9400 | 1.0000 | 1.0000 | 6 | 6 |
+| monk1-l | 0.9300 | 0.9300 | 1.0000 | 1.0000 | 7 | 7 |
+| monk1-f | 0.9830 | 0.9830 | 1.0000 | 1.0000 | 17 | 17 |
+| monk2-o | 0.9550 | 0.9550 | 1.0000 | 1.0000 | 45 | 45 |
+| monk2 | 0.9680 | 0.9680 | 1.0000 | 1.0000 | 32 | 32 |
+| monk2-f | 0.9330 | 0.9330 | 1.0000 | 1.0000 | 67 | 67 |
+| monk3-o | 0.9870 | 0.9870 | 1.0000 | 1.0000 | 13 | 13 |
+| monk3 | 0.9850 | 0.9850 | 1.0000 | 1.0000 | 15 | 15 |
+| monk3-f | 0.9830 | 0.9830 | 1.0000 | 1.0000 | 17 | 17 |
+| tictactoe-o | 0.7730 | 0.7730 | 0.8580 | 0.8580 | 17 | 17 |
+| tictactoe | 0.8507 | 0.8507 | 0.9457 | 0.9457 | 19 | 19 |
+| tictactoe-f | 0.8507 | 0.8507 | 0.9457 | 0.9457 | 19 | 19 |
+| careval-o | 0.8125 | 0.8125 | 0.8825 | 0.8825 | 14 | 14 |
+| careval | 0.8527 | 0.8527 | 0.9277 | 0.9277 | 15 | 15 |
+| careval-f | 0.7992 | 0.7992 | 0.8692 | 0.8692 | 14 | 14 |
+| nursery-o | 0.8221 | 0.8221 | 0.8921 | 0.8921 | 7 | 7 |
+| nursery | 0.8127 | 0.8127 | 0.8727 | 0.8727 | 6 | 6 |
+| nursery-f | 0.7726 | 0.7726 | 0.8426 | 0.8426 | 7 | 7 |
+| mushroom-o | 0.9752 | 0.9752 | 0.9852 | 0.9852 | 1 | 1 |
+| mushroom | 0.9552 | 0.9552 | 0.9852 | 0.9852 | 3 | 3 |
+| mushroom-f | 0.9452 † | 0.9452 | 0.9852 † | 0.9852 | 4 † | 4 |
+| krvskp | 0.9009 † | 0.9009 † | 0.9409 † | 0.9409 † | 4 † | 4 † |
+| zoo-o | 0.9930 | 0.9930 | 1.0000 | 1.0000 | 7 | 7 |
+| zoo | 0.9920 | 0.9920 | 1.0000 | 1.0000 | 8 | 8 |
+| zoo-f | 0.9920 | 0.9920 | 1.0000 | 1.0000 | 8 | 8 |
+| lymph-o | 0.8527 | 0.8527 | 0.9527 | 0.9527 | 10 | 10 |
+| lymph | 0.8322 † | **0.8357** † | 0.9122 † | 0.9257 † | 8 † | 9 † |
+| lymph-f | 0.8154 † | **0.8189** † | 0.9054 † | 0.9189 † | 9 † | 10 † |
+| balance-o | 0.7132 | 0.7132 | 0.7632 | 0.7632 | 10 | 10 |
+| balance | 0.7692 | 0.7692 | 0.8192 | 0.8192 | 10 | 10 |
+| balance-f | 0.6732 | 0.6732 | 0.7232 | 0.7232 | 10 | 10 |
+
+## Memory efficiency of the Python implementation
+
+The techniques below were developed on the Python implementation (branch ```main```), before its port to Rust, which carries all of them over. The figures of this section are those of the Python implementation.
 
 Branches performs a Best-First Search: every explored branch is kept in memory until the search terminates, so on large datasets memory, rather than time, is often the limiting factor. This implementation reduces the memory used by each branch, and speeds up the search, with the techniques below. None of them changes the search: the explored branches, their values and the returned Decision Tree are the same as in the original implementation. The only exception is a tie-breaking rule: when two splits of a branch have exactly the same value, the attribute with the lowest index is now kept, so an equally good split can be recorded at such branches.
 
-- **Bit vectors are not stored.** A branch only needs the bit vector of its data when it is expanded, and this bit vector is the conjunction of the indicators of the branch's rules. By default it is recomputed at expansion from one precomputed indicator vector per (attribute, value); alternatively, ```bit_vectors='packed'``` stores it with 1 bit per example for the branches that may still be expanded (see [Storage of bit vectors](#storage-of-bit-vectors)).
+- **Bit vectors are not stored.** A branch only needs the bit vector of its data when it is expanded, and this bit vector is the conjunction of the indicators of the branch's rules. By default it is recomputed at expansion from one precomputed indicator vector per (attribute, value); alternatively, ```bit_vectors='packed'``` stored it with 1 bit per example for the branches that may still be expanded.
 - **Complete branches are compacted.** Once a branch is complete, the search never selects nor expands it again: its queue and the children of its non-optimal attributes are released, and only the children of its optimal attribute are kept to retrieve the solution.
 - **Branch objects are lighter.** The branch classes use ```__slots__``` and store Python numbers rather than numpy scalars.
 - **No cyclic garbage collection during the search.** The search creates millions of objects but no reference cycles, so Python's cyclic garbage collector, which periodically traverses all the objects, is disabled during ```solve``` and restored afterwards.
@@ -178,7 +281,7 @@ Branches performs a Best-First Search: every explored branch is kept in memory u
 - **Branch identifiers are integers.** The identifier of a branch, used to share the branches reached through different paths, is the bitmask of its rules rather than a string built by sorting the rules: a child's identifier is its parent's with one more bit.
 - **Classes are counted with numpy.** The classes of the examples of a branch are counted with ```np.bincount``` rather than ```collections.Counter``` (except on very small branches, where ```Counter``` is faster).
 
-The table below reports the memory held by the search graph, measured with ```src/memory_profile.py```, and the runtime of the search (the fastest of two runs, with ```benchmarks/stepwise.py```), as the techniques are applied one after the other (Python 3.14, ```bit_vectors='none'```; 1 GB = 1024³ bytes throughout). Every column explores exactly the same search graph, with the same number of iterations.
+The table below reports the memory held by the search graph, measured with ```src/memory_profile.py``` (branch ```main```), and the runtime of the search (the fastest of two runs, with ```benchmarks/stepwise.py```), as the techniques are applied one after the other (Python 3.14, ```bit_vectors='none'```; 1 GB = 1024³ bytes throughout). Every column explores exactly the same search graph, with the same number of iterations.
 
 | Dataset (iterations) | Bit vectors not stored (memory) | Bit vectors not stored (runtime) | + Compaction (memory) | + Compaction (runtime) | + Lighter objects, no GC (memory) | + Lighter objects, no GC (runtime) | + Attribute bitmasks (memory) | + Attribute bitmasks (runtime) | + Compact children and queues (memory) | + Compact children and queues (runtime) | + Compact class counts (memory) | + Compact class counts (runtime) | + Integer identifiers (memory) | + Integer identifiers (runtime) | + Class counts with numpy (memory) | + Class counts with numpy (runtime) | Total (memory) | Total (runtime) |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|

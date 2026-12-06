@@ -13,10 +13,12 @@ previous run of the comparison if --eta_from is given).
 
 Usage: uv run python benchmarks/compare_full.py --out results.jsonl [--limit_gb 16] [--graceful] [--eta_from old.jsonl] [names...]
 """
-import os, re, sys, json, time, ctypes, ctypes.util, subprocess, argparse
+import os, re, sys, json, time, ctypes, ctypes.util, subprocess, argparse, tempfile
 p = argparse.ArgumentParser(); p.add_argument('--out', required=True); p.add_argument('--limit_gb', type=float, default=16)
 p.add_argument('--original_ref', default='a700002'); p.add_argument('--graceful', action='store_true')
-p.add_argument('--eta_from', default=None); p.add_argument('names', nargs='*')
+p.add_argument('--eta_from', default=None); p.add_argument('--labels', default='original,current', help='Names of the two versions.')
+p.add_argument('--resume', action='store_true', help='Skip the runs already recorded in --out.')
+p.add_argument('names', nargs='*')
 args = p.parse_args()
 B = os.path.dirname(os.path.abspath(__file__)); R = os.path.dirname(B)
 sys.path.insert(0, os.path.join(R, 'src'))
@@ -43,7 +45,11 @@ def python_child(proc):
     return int(out[0]) if out else None
 
 limit = (args.limit_gb + (2 if args.graceful else 0)) * 1024**3   # Hard kill: at the limit, or 2 GB above it as a safety net.
-todo = [(name, version, src) for name in (args.names or list(arguments)) for version, src in [('original', ORIG), ('current', os.path.join(R, 'src'))]]
+label_original, label_current = args.labels.split(',')
+todo = [(name, version, src) for name in (args.names or list(arguments)) for version, src in [(label_original, ORIG), (label_current, os.path.join(R, 'src'))]]
+if args.resume and os.path.exists(args.out):   # Runs already recorded.
+    done_runs = {(r['name'], r['version']) for r in map(json.loads, open(args.out))}
+    todo = [t for t in todo if (t[0], t[1]) not in done_runs]
 previous = {}
 if args.eta_from:
     for l in open(args.eta_from):
@@ -74,7 +80,10 @@ with open(args.out, 'a') as f:
             cmd = ['uv', 'run', '--project', R, 'python', '-u', os.path.join(B, 'run_experiment.py'), '--src', src, '--name', name]
             if args.graceful:
                 cmd += ['--memory_limit_gb', str(args.limit_gb)]
-            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            # The output goes to temporary files, not pipes: a run printing more than the 64 KB of a pipe buffer would
+            # block until the pipe is read, which happens only at the end of the run.
+            log_out, log_err = tempfile.TemporaryFile('w+'), tempfile.TemporaryFile('w+')
+            proc = subprocess.Popen(cmd, stdout=log_out, stderr=log_err, text=True)
             peak, pid, killed, t0 = 0, None, False, time.time()
             while proc.poll() is None:
                 pid = pid or python_child(proc)
@@ -84,7 +93,8 @@ with open(args.out, 'a') as f:
                     if fp > limit:
                         subprocess.run(['kill', '-9', str(pid)]); killed = True
                 time.sleep(1)
-            out, err = proc.communicate()
+            log_out.seek(0); log_err.seek(0)
+            out, err = log_out.read(), log_err.read()
             res = dict(name=name, version=version, peak_gb=peak / 1024**3, wall=time.time() - t0)
             printed = re.findall(r'^Iteration (\d+)', out, flags=re.M)
             res['last_iteration_printed'] = int(printed[-1]) if printed else 0
@@ -97,7 +107,8 @@ with open(args.out, 'a') as f:
                 if res.get('stopped_by_memory'):
                     res['status'] = 'memory limit (%g GB) reached, search stopped' % args.limit_gb
                 else:
-                    res['status'] = 'completed' if res['completed'] else 'timeout'
+                    # solve returns n + 1 when it reaches the maximum number of iterations n (5,000,000 in experiments.py).
+                    res['status'] = 'completed' if res['completed'] else ('iteration limit' if res.get('n') is not None and res['iterations'] > res['n'] else 'timeout')
                 res['peak_gb'] = max(res['peak_gb'], res['max_rss_gb'], res.get('footprint_gb') or 0)   # Short runs end before the first sample.
             f.write(json.dumps(res) + '\n'); f.flush()
             sys.stdout.write('\r\033[K%-12s %-8s %-48s peak %6.2f GB  wall %5.0fs  objective %s\n' % (

@@ -18,8 +18,8 @@ if args.rerun:
 
 
 def status(r):
-    if r['status'] in ('completed', 'timeout'):
-        return {'completed': 'completed', 'timeout': 'time limit'}[r['status']]
+    if r['status'] in ('completed', 'timeout', 'iteration limit'):
+        return {'completed': 'completed', 'timeout': 'time limit', 'iteration limit': 'iteration limit'}[r['status']]
     return 'memory limit (%s GB)' % re.search(r'\((\d+(?:\.\d+)?) GB\)', r['status']).group(1)
 
 

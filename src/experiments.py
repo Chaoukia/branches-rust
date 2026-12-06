@@ -5,10 +5,10 @@ from branches import *
 from time import time
 from memory_usage import memory_report, memory_summary
 
-def summary(data, lambd=0.01, n=5000000, print_iter=10000, time_limit=300, encoding='ordinal', max_depth=np.inf, show_classes=True, compact=True, bit_vectors='none'):
+def summary(data, lambd=0.01, n=None, print_iter=10000, time_limit=300, encoding='ordinal', max_depth=np.inf, show_classes=True, compact=True, bit_vectors='none', memory_limit=None):
     alg = Branches(data, encoding, max_depth, bit_vectors)
     start_time = time()
-    iterations = alg.solve(lambd, n=n, print_iter=print_iter, time_limit=time_limit)
+    iterations = alg.solve(lambd, n=n, print_iter=print_iter, time_limit=time_limit, memory_limit=memory_limit)
     time_execution = time() - start_time
     print('Execution time        : %.4f' %time_execution)
     print('Number of iterations  : %d' %iterations)
@@ -63,7 +63,8 @@ arguments = {'monk1-o' : {'lambd' : 0.01, 'print_iter' : 10000, 'encoding' : 'or
 
 if __name__ == '__main__':
     argparser = argparse.ArgumentParser(description='Run the main experiments.')
-    argparser.add_argument('--bit_vectors', type=str, default='none', help="How the bit vectors of the branches are stored, in {'none', 'packed'}.")
+    argparser.add_argument('--memory_limit', type=float, default=None, help="Stop each search, as at the time limit, once the process uses this number of GB "
+                                                                            "(recommended: below the RAM of the machine, several experiments would otherwise exhaust it).")
     args = argparser.parse_args()
     results_array = np.empty((len(arguments), 7))
     for i, file_name in enumerate(arguments):
@@ -71,7 +72,7 @@ if __name__ == '__main__':
         data = np.genfromtxt('../data/preprocessed/' + file_name + '.txt', delimiter=' ', dtype=int)
         dict_arguments = arguments[file_name]
         tree, obj, acc, splits, n_branches, d, iterations, time_execution = summary(data, lambd=dict_arguments['lambd'], print_iter=dict_arguments['print_iter'], 
-                                                                                    encoding=dict_arguments['encoding'], bit_vectors=args.bit_vectors)
+                                                                                    encoding=dict_arguments['encoding'], memory_limit=args.memory_limit)
         results_array[i, :] = [obj, acc, splits, n_branches, d, iterations, time_execution]
         path_tree = '../trees/' + file_name + '-tree.svg'
         svgling.draw_tree(tree).saveas(path_tree, pretty=True)

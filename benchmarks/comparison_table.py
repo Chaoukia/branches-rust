@@ -3,11 +3,12 @@ Markdown tables of results/memory_efficiency_comparison.csv, original vs current
 A dagger marks a run stopped by the memory limit: its iterations are those reached, its runtime the time until it was
 stopped, and its objective that of the best tree found by then (as when the time limit is reached).
 
-Usage: uv run python benchmarks/comparison_table.py [results/memory_efficiency_comparison.csv]
+Usage: uv run python benchmarks/comparison_table.py [results/memory_efficiency_comparison.csv | results/rust_comparison.csv]
 """
 import sys
 import pandas as pd
 df = pd.read_csv(sys.argv[1] if len(sys.argv) > 1 else 'results/memory_efficiency_comparison.csv')
+versions = list(dict.fromkeys(df['Implementation']))   # The two implementations, e.g. original and current, or python and rust.
 stopped = lambda r: r['Status'] != 'completed'
 mark = lambda r, text: text + (' †' if stopped(r) else '')
 efficiency = {
@@ -23,10 +24,10 @@ solution = {
 
 
 def table(cells):
-    header = ['Dataset'] + ['%s (%s)' % (c, v) for c in cells for v in ('original', 'current')]
+    header = ['Dataset'] + ['%s (%s)' % (c, v) for c in cells for v in versions]
     lines = ['| ' + ' | '.join(header) + ' |', '|' + '---|' * len(header)]
     for name, g in df.groupby('Experiment', sort=False):
-        o, c = g[g['Implementation'] == 'original'].iloc[0], g[g['Implementation'] == 'current'].iloc[0]
+        o, c = g[g['Implementation'] == versions[0]].iloc[0], g[g['Implementation'] == versions[1]].iloc[0]
         if not stopped(o) and not stopped(c):   # Same solution when both implementations terminate.
             assert (o['Objective'], o['Accuracy'], o['Splits']) == (c['Objective'], c['Accuracy'], c['Splits']), name
         row = [name]

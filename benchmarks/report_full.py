@@ -1,10 +1,11 @@
 """Report of benchmarks/compare_full.py: validity of the current implementation and its memory and runtime gains."""
 import sys, json, math
 rows = [json.loads(l) for l in open(sys.argv[1])]
+versions = list(dict.fromkeys(r['version'] for r in rows))   # The two versions, in order of appearance.
 by = {}
 for r in rows:
     by.setdefault(r['name'], {})[r['version']] = r
-short = lambda r: {'completed': 'done', 'timeout': 'timeout'}.get(r['status'], '16GB cap' if 'memory' in r['status'] else r['status'])
+short = lambda r: {'completed': 'done', 'timeout': 'timeout', 'iteration limit': 'it. cap'}.get(r['status'], 'mem cap' if 'memory' in r['status'] else r['status'])
 iters = lambda r: r['iterations'] if 'iterations' in r else r.get('last_iteration_printed', 0)
 gm = lambda xs: math.exp(sum(map(math.log, xs)) / len(xs)) if xs else float('nan')
 
@@ -13,7 +14,7 @@ print('%-12s | %-8s %-8s | %-8s | %8s %8s %6s | %6s %6s %6s | %9s %9s | %s' % (
 n_both, n_match, rt, mem = 0, 0, [], []
 capped = []
 for name, v in by.items():
-    o, c = v['original'], v['current']
+    o, c = v[versions[0]], v[versions[1]]
     both = o['status'] == c['status'] == 'completed'
     check = '-'
     if both:
