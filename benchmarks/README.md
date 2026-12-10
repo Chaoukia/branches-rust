@@ -16,6 +16,8 @@ of the repository; their outputs go to `benchmarks/output/` (ignored by git), un
 | `identity.py` | Fingerprint of the result and of every node of the final search graph, for a given source directory (Python or Rust implementation). |
 | `summary_table.py` | Summary table of the main README: Python implementation, serial and parallel Rust searches (`results/summary_comparison.csv`). |
 | `batch_sweep.py`, `batch_report.py`, `batch_compare.py` | Batch search (`solve(batch=k, threads=t)`): sweep of the batch size on the experiments with the Rust command-line runner (peak memory with `/usr/bin/time -l`), with a progress bar; report of its validity (same objective as the serial search), work (expansions), rounds and estimated parallel speedup; comparison with the serial search on the full experiments (tables of the main README, `results/batch_comparison.csv`). |
+| `literati_compare.py`, `literati_run.py`, `branches_run.py`, `literati_data.py`, `literati_table.py` | Comparison with Literati (Upadhya and Cohen, NeurIPS 2026, https://arxiv.org/abs/2609.09299), on the datasets of `src/experiments.py` (`--suite ours`: Literati on the one-hot data, Branches with binary and with multiway splits) and on the 24 datasets of the Literati paper (`--suite literati`, exported by `literati_data.py`: numerical features for Literati, binarised with 16 quantiles per feature for Branches as the paper did, and the adaptive search below), over a grid of depth limits and penalties. Every run in its own process with a time limit and a memory limit (the best tree found so far is reported), peak memory sampled every second, progress bar and ETA; tables with one group of columns per method (objective, accuracy, splits, time, memory), `results/literati_comparison.csv`. |
+| `adaptive/` | Standalone experiment (a Rust crate using `rust/` as a library, which it does not modify): the serial search of Branches with Literati's adaptive discretization of numerical features, the 16 thresholds of a CART tree fitted on the examples of each branch, the branches identified by their examples and depth. Exact over that search space, which is Literati's, not over all trees. A second discretizer takes the 16 quantiles of every feature over the examples of each branch (`quantile`). `cargo build --release --manifest-path benchmarks/adaptive/Cargo.toml`; methods `branches-adaptive` and `branches-quantile` of `literati_compare.py --suite literati`. |
 | `memory.py`, `runtime.py`, `runtime_teardown.py` | Memory of the search graph and peak RSS; best-of-k runtime of `solve()`; runtime of `solve()` and of the teardown of the search graph. |
 
 `stepwise.py`, `memory.py` and `validate.sh` measure the steps of the memory-efficiency work on the Python
@@ -50,6 +52,30 @@ harness) reuses the Python runs of `results/rust_comparison.csv` and reruns the 
 uv run python benchmarks/compare_full.py --out benchmarks/output/summary.jsonl --limit_gb 18 --graceful --skip_original --labels python,rust
 uv run python benchmarks/compare_full.py --out benchmarks/output/summary.jsonl --limit_gb 18 --graceful --skip_original --labels python,rust-all-tips --batch -1 --threads 4
 uv run python benchmarks/summary_table.py benchmarks/output/summary.jsonl
+```
+
+The comparison with Literati needs the implementation of its paper, built in its own virtualenv (a Rust toolchain is
+required; the clone is patched so that Literati's memory guard, which reads `/proc/self/status`, also works on macOS,
+by reading the physical footprint of the process as `rust/src/memory.rs` does):
+```
+git clone --depth 1 https://github.com/upadhyan/literati.git benchmarks/output/literati
+# Patch src/engine.rs: a macOS read_rss_bytes() (see the comment "Benchmark patch" in the clone used for the results).
+uv venv --python 3.12 benchmarks/output/literati-venv
+uv pip install --python benchmarks/output/literati-venv/bin/python ./benchmarks/output/literati
+```
+Then, in a tmux session (the runs of `results/literati_comparison.csv`: 32 minutes; the full grid of 4 depths, 4 lambdas and
+5 methods would take about a day):
+```
+uv run python benchmarks/literati_compare.py --out benchmarks/output/literati_compare.jsonl --limit_gb 18 --time_limit 120 --lambdas 0.001 0.005 0.01 --depths 4 6 --methods branches-binary branches-multiway literati
+uv run python benchmarks/literati_table.py benchmarks/output/literati_compare.jsonl --csv results/literati_comparison.csv
+```
+On the datasets of the Literati paper (`results/literati_suite.csv`, about two hours):
+```
+benchmarks/output/literati-venv/bin/python benchmarks/literati_data.py      # Downloads and exports the 24 datasets.
+cargo build --release --manifest-path benchmarks/adaptive/Cargo.toml
+uv run python benchmarks/literati_compare.py --suite literati --out benchmarks/output/literati_suite.jsonl --limit_gb 18 --time_limit 60 --lambdas 0.005 --depths 4 6 --methods branches-binary literati branches-adaptive
+uv run python benchmarks/literati_compare.py --suite literati --out benchmarks/output/literati_suite.jsonl --limit_gb 18 --time_limit 60 --lambdas 0.005 --depths 4 --methods literati-prequant branches-quantile --resume
+uv run python benchmarks/literati_table.py benchmarks/output/literati_suite.jsonl --csv results/literati_suite.csv
 ```
 
 The Rust search can also be run without Python, with the command-line runner of `rust/` (one JSON line per run):

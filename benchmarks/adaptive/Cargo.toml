@@ -1,0 +1,19 @@
+[package]
+name = "adaptive"
+version = "0.1.0"
+edition = "2021"
+description = "Standalone experiment: Branches' search with Literati's adaptive (CART-based) discretization of numerical features."
+license = "MIT"
+
+[[bin]]
+name = "adaptive"
+path = "src/main.rs"
+
+[dependencies]
+# The search of Branches, used as a library (bit vectors, arena, heaps, main loop); not modified.
+branches_rs = { path = "../../rust" }
+hashbrown = { version = "0.17", default-features = false, features = ["inline-more"] }
+
+[profile.release]
+opt-level = 3
+debug = "line-tables-only"
