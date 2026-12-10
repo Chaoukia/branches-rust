@@ -18,6 +18,9 @@ p = argparse.ArgumentParser(); p.add_argument('--out', required=True); p.add_arg
 p.add_argument('--original_ref', default='a700002'); p.add_argument('--graceful', action='store_true')
 p.add_argument('--eta_from', default=None); p.add_argument('--labels', default='original,current', help='Names of the two versions.')
 p.add_argument('--resume', action='store_true', help='Skip the runs already recorded in --out.')
+p.add_argument('--skip_original', action='store_true', help='Run the current implementation only.')
+p.add_argument('--batch', type=int, default=None, help='Current (Rust) implementation: batch size of the batch search, -1 for all the tips.')
+p.add_argument('--threads', type=int, default=0, help='Current (Rust) implementation: threads of the batch search.')
 p.add_argument('names', nargs='*')
 args = p.parse_args()
 B = os.path.dirname(os.path.abspath(__file__)); R = os.path.dirname(B)
@@ -46,7 +49,8 @@ def python_child(proc):
 
 limit = (args.limit_gb + (2 if args.graceful else 0)) * 1024**3   # Hard kill: at the limit, or 2 GB above it as a safety net.
 label_original, label_current = args.labels.split(',')
-todo = [(name, version, src) for name in (args.names or list(arguments)) for version, src in [(label_original, ORIG), (label_current, os.path.join(R, 'src'))]]
+versions = ([] if args.skip_original else [(label_original, ORIG)]) + [(label_current, os.path.join(R, 'src'))]
+todo = [(name, version, src) for name in (args.names or list(arguments)) for version, src in versions]
 if args.resume and os.path.exists(args.out):   # Runs already recorded.
     done_runs = {(r['name'], r['version']) for r in map(json.loads, open(args.out))}
     todo = [t for t in todo if (t[0], t[1]) not in done_runs]
@@ -80,6 +84,8 @@ with open(args.out, 'a') as f:
             cmd = ['uv', 'run', '--project', R, 'python', '-u', os.path.join(B, 'run_experiment.py'), '--src', src, '--name', name]
             if args.graceful:
                 cmd += ['--memory_limit_gb', str(args.limit_gb)]
+            if version == label_current and args.batch is not None:
+                cmd += ['--batch', str(args.batch), '--threads', str(args.threads)]
             # The output goes to temporary files, not pipes: a run printing more than the 64 KB of a pipe buffer would
             # block until the pipe is read, which happens only at the end of the run.
             log_out, log_err = tempfile.TemporaryFile('w+'), tempfile.TemporaryFile('w+')

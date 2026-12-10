@@ -177,6 +177,15 @@ impl<const W: usize> Graph<W> {
         i
     }
 
+    /// The index of the branch with the identifier of `node`, which is stored if it is not in the memo yet.
+    #[inline]
+    pub fn find_or_insert(&mut self, node: Node<W>) -> u32 {
+        match self.find(&node.id) {
+            Some(i) => i,
+            None => self.insert(node),
+        }
+    }
+
     /// Doubles the capacity of the memo. Rather than letting the hash table rehash its entries in the order of its
     /// buckets, which reads the identifiers in random order from the arena, a new table is filled by reading the
     /// arena sequentially (a resize took 15% of the runtime on large search graphs).

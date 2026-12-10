@@ -12,6 +12,8 @@ p = argparse.ArgumentParser()
 p.add_argument('--src', required=True, help='Directory of the Branches sources to test.')
 p.add_argument('--mode', default=None, help="bit_vectors option ('none' or 'packed'); omit for the original implementation.")
 p.add_argument('--no_children', action='store_true', help='Leave out whether each node has children (compaction clears them).')
+p.add_argument('--batch', type=int, default=None, help='Batch size of the batch search (Rust implementation only).')
+p.add_argument('--threads', type=int, default=0, help='Threads of the batch search (Rust implementation only).')
 p.add_argument('specs', nargs='+')
 args = p.parse_args()
 args.src = os.path.abspath(args.src)   # Before changing directory.
@@ -36,7 +38,7 @@ for spec in args.specs:
     data = np.genfromtxt('../data/preprocessed/' + name + '.txt', delimiter=' ', dtype=int)
     alg = Branches(data, a['encoding']) if args.mode is None else Branches(data, a['encoding'], bit_vectors=args.mode)
     with contextlib.redirect_stdout(io.StringIO()):
-        it = alg.solve(a['lambd'], n=int(n), print_iter=10**9, time_limit=10**9)
+        it = alg.solve(a['lambd'], n=int(n), print_iter=10**9, time_limit=10**9, **({} if args.batch is None else dict(batch=args.batch, threads=args.threads)))
     branches, splits = alg.lattice.infer()
     acc = float(((alg.predict(data[:, :-1]) == data[:, -1]).sum()) / alg.n_total)
     h = hashlib.sha256()

@@ -1,0 +1,97 @@
+Experiment,Implementation,Status,Iterations,Runtime,Peak memory (GB),Objective
+monk1-o,Python,completed,61,0.002,0.178,0.9
+monk1,Python,completed,146,0.006,0.178,0.94
+monk1-l,Python,completed,117,0.003,0.177,0.9299999999999999
+monk1-f,Python,completed,2125,0.035,0.184,0.983
+monk2-o,Python,completed,1198,0.014,0.177,0.955
+monk2,Python,completed,60611,1.579,0.514,0.968
+monk2-f,Python,completed,28968,0.37,0.221,0.933
+monk3-o,Python,completed,157,0.004,0.176,0.987
+monk3,Python,completed,14807,0.395,0.294,0.985
+monk3-f,Python,completed,3026,0.045,0.186,0.983
+tictactoe-o,Python,completed,3339,0.097,0.184,0.7730375782881003
+tictactoe,Python,completed,812608,47.374,10.733,0.8507202505219207
+tictactoe-f,Python,completed,74627,2.345,0.717,0.8507202505219207
+careval-o,Python,completed,579,0.012,0.177,0.8125231481481481
+careval,Python,completed,456452,19.277,3.643,0.8526620370370371
+careval-f,Python,completed,108640,2.667,0.582,0.799212962962963
+nursery-o,Python,completed,195,0.021,0.183,0.8221296296296297
+nursery,Python,completed,166044,13.336,2.971,0.8126851851851853
+nursery-f,Python,completed,48063,2.166,0.606,0.7725925925925925
+mushroom-o,Python,completed,6,0.012,0.189,0.9752289512555391
+mushroom,Python,completed,36823,45.537,4.788,0.9552289512555391
+mushroom-f,Python,memory limit (18 GB),178299,171.349,18.001,0.9452289512555391
+krvskp,Python,memory limit (18 GB),245599,95.445,18.003,0.9008635794743429
+zoo-o,Python,completed,1456,0.104,0.191,0.993
+zoo,Python,completed,39199,3.657,1.408,0.992
+zoo-f,Python,completed,4659,0.215,0.251,0.992
+lymph-o,Python,completed,16154,1.684,0.407,0.8527027027027028
+lymph,Python,memory limit (18 GB),325399,65.722,18.0,0.8321621621621622
+lymph-f,Python,memory limit (18 GB),526699,61.397,18.003,0.8154054054054054
+balance-o,Python,completed,178,0.003,0.176,0.7132
+balance,Python,completed,1993643,75.858,11.476,0.7692
+balance-f,Python,completed,676149,17.428,1.887,0.6731999999999999
+monk1-o,Rust serial,completed,61,0.0001,0.178,0.9
+monk1,Rust serial,completed,146,0.0005,0.178,0.94
+monk1-l,Rust serial,completed,117,0.0002,0.178,0.9299999999999999
+monk1-f,Rust serial,completed,2125,0.0016,0.178,0.983
+monk2-o,Rust serial,completed,1198,0.0005,0.178,0.955
+monk2,Rust serial,completed,60611,0.0629,0.212,0.968
+monk2-f,Rust serial,completed,28968,0.0196,0.181,0.933
+monk3-o,Rust serial,completed,157,0.0001,0.178,0.987
+monk3,Rust serial,completed,14807,0.0141,0.187,0.985
+monk3-f,Rust serial,completed,3026,0.0021,0.178,0.983
+tictactoe-o,Rust serial,completed,3339,0.0017,0.179,0.7730375782881003
+tictactoe,Rust serial,completed,812608,3.2081,1.448,0.8507202505219207
+tictactoe-f,Rust serial,completed,74627,0.0972,0.231,0.8507202505219207
+careval-o,Rust serial,completed,579,0.0003,0.178,0.8125231481481481
+careval,Rust serial,completed,456452,1.1274,0.545,0.8526620370370371
+careval-f,Rust serial,completed,108640,0.1224,0.218,0.799212962962963
+nursery-o,Rust serial,completed,195,0.0006,0.183,0.8221296296296297
+nursery,Rust serial,completed,166044,1.0902,0.461,0.8126851851851853
+nursery-f,Rust serial,completed,48063,0.1637,0.225,0.7725925925925925
+mushroom-o,Rust serial,completed,6,0.0004,0.186,0.9752289512555391
+mushroom,Rust serial,completed,36823,0.7621,0.798,0.9552289512555391
+mushroom-f,Rust serial,completed,298181,8.0011,3.771,0.9452289512555391
+krvskp,Rust serial,memory limit (18 GB),2435299,131.3854,17.928,0.9008635794743429
+zoo-o,Rust serial,completed,1456,0.002,0.178,0.993
+zoo,Rust serial,completed,39199,0.1139,0.294,0.992
+zoo-f,Rust serial,completed,4659,0.0072,0.182,0.992
+lymph-o,Rust serial,completed,16154,0.0316,0.206,0.8527027027027028
+lymph,Rust serial,memory limit (18 GB),3359899,44.2809,15.974,0.8356756756756757
+lymph-f,Rust serial,memory limit (18 GB),5504299,60.5768,16.065,0.818918918918919
+balance-o,Rust serial,completed,178,0.0001,0.178,0.7132
+balance,Rust serial,completed,1993643,5.4447,1.418,0.7692
+balance-f,Rust serial,completed,676149,1.1435,0.367,0.6731999999999999
+monk1-o,Rust parallel,completed,21,0.0002,0.178,0.9
+monk1,Rust parallel,completed,134,0.0004,0.178,0.94
+monk1-l,Rust parallel,completed,95,0.0003,0.177,0.9299999999999999
+monk1-f,Rust parallel,completed,582,0.0013,0.178,0.983
+monk2-o,Rust parallel,completed,107,0.0008,0.178,0.955
+monk2,Rust parallel,completed,4768,0.0247,0.199,0.968
+monk2-f,Rust parallel,completed,3551,0.0175,0.182,0.933
+monk3-o,Rust parallel,completed,46,0.0002,0.178,0.987
+monk3,Rust parallel,completed,5138,0.0112,0.185,0.985
+monk3-f,Rust parallel,completed,952,0.0021,0.178,0.983
+tictactoe-o,Rust parallel,completed,390,0.0019,0.178,0.7730375782881003
+tictactoe,Rust parallel,completed,30645,0.362,0.516,0.8507202505219207
+tictactoe-f,Rust parallel,completed,5980,0.0351,0.215,0.8507202505219207
+careval-o,Rust parallel,completed,58,0.0003,0.178,0.8125231481481481
+careval,Rust parallel,completed,46634,0.3529,0.396,0.8526620370370371
+careval-f,Rust parallel,completed,14235,0.0779,0.218,0.799212962962963
+nursery-o,Rust parallel,completed,58,0.0007,0.183,0.8221296296296297
+nursery,Rust parallel,completed,29179,0.2598,0.336,0.8126851851851853
+nursery-f,Rust parallel,completed,7804,0.052,0.215,0.7725925925925925
+mushroom-o,Rust parallel,completed,6,0.0004,0.186,0.9752289512555391
+mushroom,Rust parallel,completed,36823,0.7519,0.798,0.9552289512555391
+mushroom-f,Rust parallel,completed,298063,7.9239,3.806,0.9452289512555391
+krvskp,Rust parallel,memory limit (18 GB),1881199,58.0971,18.001,0.9008635794743429
+zoo-o,Rust parallel,completed,673,0.0018,0.178,0.993
+zoo,Rust parallel,completed,29635,0.1003,0.28,0.992
+zoo-f,Rust parallel,completed,3488,0.0068,0.182,0.992
+lymph-o,Rust parallel,completed,4380,0.0296,0.211,0.8527027027027028
+lymph,Rust parallel,memory limit (18 GB),2184899,35.9812,17.168,0.8391891891891892
+lymph-f,Rust parallel,memory limit (18 GB),2726499,57.4434,17.01,0.8256756756756757
+balance-o,Rust parallel,completed,18,0.0002,0.178,0.7132
+balance,Rust parallel,completed,250815,2.6082,1.055,0.7692
+balance-f,Rust parallel,completed,102498,0.9854,0.377,0.6731999999999999
