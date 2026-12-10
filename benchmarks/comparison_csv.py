@@ -1,16 +1,16 @@
 """
-results/memory_efficiency_comparison.csv from the output of benchmarks/compare_full.py.
+A results CSV (e.g. results/rust_comparison.csv) from the output of benchmarks/compare_full.py.
 
 The records of a later rerun (--rerun, e.g. a rerun of some experiments with a different memory limit) replace those
 of the same experiment and implementation. For the runs stopped by the memory limit, the solution columns hold the best
 tree found when the search was stopped, and Runtime is the time until it was stopped.
 
-Usage: uv run python benchmarks/comparison_csv.py results.jsonl [--rerun rerun.jsonl] [--out results/memory_efficiency_comparison.csv]
+Usage: uv run python benchmarks/comparison_csv.py results.jsonl [--rerun rerun.jsonl] [--out results/rust_comparison.csv]
 """
 import re, json, argparse
 import pandas as pd
 p = argparse.ArgumentParser(); p.add_argument('results'); p.add_argument('--rerun', default=None)
-p.add_argument('--out', default='results/memory_efficiency_comparison.csv')
+p.add_argument('--out', default='results/rust_comparison.csv')
 args = p.parse_args()
 rows = {(r['name'], r['version']): r for r in map(json.loads, open(args.results))}
 if args.rerun:

@@ -1,13 +1,13 @@
 """
-Markdown tables of results/memory_efficiency_comparison.csv, original vs current implementation on all the experiments:\nefficiency (iterations, runtime, peak memory) and solutions (objective, accuracy, number of splits). In the solutions\ntable, the objective of the current implementation is in bold where it is better than that of the original one.
+Markdown tables of a results CSV of benchmarks/comparison_csv.py (e.g. results/rust_comparison.csv), original vs current implementation on all the experiments:\nefficiency (iterations, runtime, peak memory) and solutions (objective, accuracy, number of splits). In the solutions\ntable, the objective of the current implementation is in bold where it is better than that of the original one.
 A dagger marks a run stopped by the memory limit: its iterations are those reached, its runtime the time until it was
 stopped, and its objective that of the best tree found by then (as when the time limit is reached).
 
-Usage: uv run python benchmarks/comparison_table.py [results/memory_efficiency_comparison.csv | results/rust_comparison.csv]
+Usage: uv run python benchmarks/comparison_table.py [results/rust_comparison.csv]
 """
 import sys
 import pandas as pd
-df = pd.read_csv(sys.argv[1] if len(sys.argv) > 1 else 'results/memory_efficiency_comparison.csv')
+df = pd.read_csv(sys.argv[1] if len(sys.argv) > 1 else 'results/rust_comparison.csv')
 versions = list(dict.fromkeys(df['Implementation']))   # The two implementations, e.g. original and current, or python and rust.
 stopped = lambda r: r['Status'] != 'completed'
 mark = lambda r, text: text + (' †' if stopped(r) else '')

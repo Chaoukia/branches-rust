@@ -6,14 +6,15 @@ of the repository; their outputs go to `benchmarks/output/` (ignored by git), un
 
 | Script | Purpose |
 |---|---|
-| `compare_full.py` | Runs every experiment of `src/experiments.py` (300 s time limit) with the original implementation (extracted from git at `--original_ref`) and the current one (`--labels` names the two versions), each in its own process, recording the solution, the runtime and the peak memory (physical footprint, sampled every second, and the process' own peak RSS). With `--graceful`, a run reaching the memory limit is stopped as at the time limit and reports the best tree found so far (otherwise it is killed). Shows a progress bar. |
+| `compare_full.py` | Runs every experiment of `src/experiments.py` (300 s time limit) with the original implementation (extracted from git at `--original_ref`) and the current one (`--labels` names the two versions; `--skip_original` runs the current one only, `--batch` and `--threads` select the batch search), each in its own process, recording the solution, the runtime and the peak memory (physical footprint, sampled every second, and the process' own peak RSS). With `--graceful`, a run reaching the memory limit is stopped as at the time limit and reports the best tree found so far (otherwise it is killed). Shows a progress bar. |
 | `run_experiment.py` | Runs one experiment for `compare_full.py`; `--memory_limit_gb` stops the search at a memory limit, between two iterations, and reports the best tree found so far. |
-| `comparison_csv.py`, `comparison_table.py` | Build `results/memory_efficiency_comparison.csv` from the output of `compare_full.py` (records of a rerun replace those of the same runs), and the Markdown tables of the main README from it. |
+| `comparison_csv.py`, `comparison_table.py` | Build a results CSV (e.g. `results/rust_comparison.csv`) from the output of `compare_full.py` (records of a rerun replace those of the same runs), and Markdown tables from it. |
 | `report_full.py` | Text report of `compare_full.py`: validity (same solutions when both complete), runtime and memory ratios. |
 | `stepwise.py`, `stepwise_table.py` | Runtime of `solve()` after each step of the memory-efficiency work (one commit per step) on the heaviest experiments, with a progress bar; table of memory and runtime per step for the main README. |
 | `validate.sh` | Validates a change against the original implementation and a baseline commit: identity of the whole final search graph on 32 experiments in both bit vector modes, memory on the heaviest experiments, runtime on mid-sized and large runs. macOS (zsh). |
 | `summarize.py` | Summary of a `validate.sh` run. |
 | `identity.py` | Fingerprint of the result and of every node of the final search graph, for a given source directory (Python or Rust implementation). |
+| `summary_table.py` | Summary table of the main README: Python implementation, serial and parallel Rust searches (`results/summary_comparison.csv`). |
 | `batch_sweep.py`, `batch_report.py`, `batch_compare.py` | Batch search (`solve(batch=k, threads=t)`): sweep of the batch size on the experiments with the Rust command-line runner (peak memory with `/usr/bin/time -l`), with a progress bar; report of its validity (same objective as the serial search), work (expansions), rounds and estimated parallel speedup; comparison with the serial search on the full experiments (tables of the main README, `results/batch_comparison.csv`). |
 | `memory.py`, `runtime.py`, `runtime_teardown.py` | Memory of the search graph and peak RSS; best-of-k runtime of `solve()`; runtime of `solve()` and of the teardown of the search graph. |
 
@@ -41,6 +42,14 @@ uv run python benchmarks/batch_sweep.py --out benchmarks/output/batch_sweep.json
 uv run python benchmarks/batch_report.py benchmarks/output/batch_sweep.jsonl
 uv run python benchmarks/batch_sweep.py --out benchmarks/output/batch_full.jsonl --batches 0 4 16 -1 --threads 4 --all --memory_limit_gb 18
 uv run python benchmarks/batch_compare.py benchmarks/output/batch_full.jsonl --markdown --csv results/batch_comparison.csv
+```
+
+The summary table of the main README (Python implementation, serial and parallel Rust searches, all in the same
+harness) reuses the Python runs of `results/rust_comparison.csv` and reruns the Rust searches:
+```
+uv run python benchmarks/compare_full.py --out benchmarks/output/summary.jsonl --limit_gb 18 --graceful --skip_original --labels python,rust
+uv run python benchmarks/compare_full.py --out benchmarks/output/summary.jsonl --limit_gb 18 --graceful --skip_original --labels python,rust-all-tips --batch -1 --threads 4
+uv run python benchmarks/summary_table.py benchmarks/output/summary.jsonl
 ```
 
 The Rust search can also be run without Python, with the command-line runner of `rust/` (one JSON line per run):

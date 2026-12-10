@@ -13,6 +13,8 @@ from time import time
 p = argparse.ArgumentParser(); p.add_argument('--src', required=True); p.add_argument('--name', required=True)
 p.add_argument('--n', type=int, default=None, help='Maximum number of iterations; none by default, as experiments.py.')
 p.add_argument('--memory_limit_gb', type=float, default=None, help='Stop the search, as at the time limit, above this physical footprint.')
+p.add_argument('--batch', type=int, default=None, help='Batch search (Rust implementation): batch size, -1 for all the tips.')
+p.add_argument('--threads', type=int, default=0, help='Threads of the batch search (0: as many as cores).')
 args = p.parse_args()
 args.src = os.path.abspath(args.src)   # Before changing directory.
 sys.path.insert(0, args.src); os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'src'))
@@ -59,7 +61,8 @@ start = time()
 stopped = False
 try:
     if rust:
-        iterations = alg.solve(a['lambd'], n=n, print_iter=a['print_iter'], time_limit=300, memory_limit=args.memory_limit_gb)
+        batch = {} if args.batch is None else dict(batch=args.batch, threads=args.threads)
+        iterations = alg.solve(a['lambd'], n=n, print_iter=a['print_iter'], time_limit=300, memory_limit=args.memory_limit_gb, **batch)
         stopped = (alg.status == 'memory')
     else:
         iterations = alg.solve(a['lambd'], n=n, print_iter=a['print_iter'], time_limit=300)   # Progress lines: 'Iteration N'.
