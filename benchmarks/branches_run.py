@@ -27,7 +27,32 @@ iterations = alg.solve(args.lambd, n=None, print_iter=10000, time_limit=args.tim
 runtime = time() - start
 branches, splits = alg.lattice.infer()
 acc = float(((alg.predict(data[:, :-1]) == data[:, -1]).sum()) / alg.n_total)
+
+
+def compact_leaves(root):
+    """Leaves of the compact tree (plot_tree(compact=True)): at every split, the categories whose subtrees are identical,
+    predictions included, are grouped into one child. Equal to the number of leaves for binary trees."""
+    memo = {}
+
+    def visit(node):
+        # (signature of the subtree, leaves of its compact form)
+        if id(node) in memo:
+            return memo[id(node)]
+        if node.attribute_opt is None:
+            result = (('leaf', node.pred), 1)
+        else:
+            children = [visit(c) for c in node.children]
+            distinct = {}
+            for signature, leaves in children:
+                distinct.setdefault(signature, leaves)
+            result = (('split', node.attribute_opt, tuple(s for s, _ in children)), sum(distinct.values()))
+        memo[id(node)] = result
+        return result
+
+    return visit(root)[1]
+
 print(json.dumps(dict(completed=bool(alg.lattice.root.complete), stopped_by_memory=(alg.status == 'memory'), iterations=iterations, runtime=runtime,
-                      objective=acc - args.lambd * splits, accuracy=acc, splits=splits, leaves=len(branches), depth=max(b.depth for b in branches),
+                      objective=acc - args.lambd * splits, accuracy=acc, splits=splits, leaves=len(branches), leaves_compact=compact_leaves(alg.lattice.tree()),
+                      depth=max(b.depth for b in branches),
                       nodes=len(alg.dict_branches), max_rss_gb=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024**3)), flush=True)
 os._exit(0)   # Skip the teardown of the search graph.
