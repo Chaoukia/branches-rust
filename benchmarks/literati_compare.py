@@ -6,6 +6,8 @@ grid of depth limits and penalties lambda, with the categorical features one-hot
 Methods:
   branches-binary    Branches on one-hot data, batch search with all the tips, 4 threads.
   branches-multiway  Branches on ordinally encoded data (multiway splits), same search.
+  branches-1thread   branches-binary on one thread (batch search with all the tips, the fastest search of Branches on
+                     one thread): the setting of the baselines, which all run on one thread.
   literati           Literati as in the paper: CART-based (multivariate) discretization with B_d = 16 candidate
                      thresholds per node at every depth, threshold splits (K = 1), on one-hot data.
   literati-uni       Literati with its univariate discretizer: every one-hot feature is a candidate at every node (the
@@ -19,6 +21,28 @@ Methods:
                      the search space of literati. Build it first: cargo build --release --manifest-path benchmarks/adaptive/Cargo.toml
   branches-quantile  (--suite literati) The same search with the 16 quantiles of every feature over the examples of
                      each branch as its candidate splits (the paper's binarisation, made conditional on the branch).
+
+Optimal baselines of the Literati paper (benchmarks/baselines_run.py, in the virtualenv of --baselines_python):
+  streed             STreeD, accuracy minus lambda per split, on one-hot or 16-quantile binarised data.
+  contree            ConTree, the same objective, on one-hot data; on the numerical features of the Literati datasets
+                     without penalty (its penalty crashes there at depth 3 and more): one tree per depth.
+  dl85               DL8.5, accuracy under the depth limit only (no penalty): one tree per depth, binary data.
+  dpdt               DPDT, CART thresholds per node, a penalty per test weighted by the examples reaching it: one fit per
+                     depth returns its own front (trees for a grid of penalties); numerical features on the Literati
+                     datasets. It has no time limit: the run is stopped at the time limit plus a minute.
+Other baselines (benchmarks/baselines_run.py, same virtualenv; see its docstring):
+  gosdt              GOSDT, the same objective (penalty per leaf), on one-hot or 16-quantile binarised data.
+  gosdt-guess        (--suite literati) GOSDT with threshold guessing and reference labels from a boosted model, on the
+                     numerical features.
+  licketysplit       LicketySPLIT (near-optimal, SPLIT with lookahead 1), the same objective, binary data.
+  lds-dl85, ca-dl85  Anytime DL8.5 (limited discrepancy search; complete anytime beam search with the Top-k rule),
+                     accuracy under the depth limit only: one tree per depth, binary data.
+  blossom            Blossom, accuracy under the depth limit only: one tree per depth, binary data, datasets with two
+                     classes only. Build it first (benchmarks/README.md).
+  cart               CART grown to the depth limit and pruned optimally for the objective of Branches: one-hot data, the
+                     numerical features on the Literati datasets.
+Methods with one run per depth (dl85, lds-dl85, ca-dl85, dpdt, blossom, contree on the Literati datasets) are recorded
+with lambda 0.
 
 With --suite literati, the datasets are those of the Literati paper (benchmarks/literati_data.py, training split of
 fold 0): Literati reads the numerical features (<name>.txt) and Branches their binarisation with 16 quantiles per
@@ -44,7 +68,10 @@ p.add_argument('--lambdas', nargs='+', type=float, default=[0, 0.001, 0.005, 0.0
 p.add_argument('--depths', nargs='+', type=int, default=[3, 4, 5, 6], help='Depth limits; 0 for none (Branches only).')
 p.add_argument('--threads', type=int, default=4, help='Threads of Branches (batch search) and of Literati (RAYON_NUM_THREADS).')
 p.add_argument('--literati_python', default=None, help='Python of the Literati virtualenv (default: benchmarks/output/literati-venv/bin/python).')
+p.add_argument('--baselines_python', default=None, help='Python of the baselines\' virtualenv (default: benchmarks/output/baselines-venv/bin/python).')
+p.add_argument('--grace', type=float, default=60, help='Runs still alive this many seconds after the time limit are stopped (status timeout, no tree).')
 p.add_argument('--resume', action='store_true', help='Skip the runs already recorded in --out.')
+p.add_argument('--retry_errors', action='store_true', help='With --resume, rerun the runs whose last record is an error (the new record replaces it in the reports).')
 p.add_argument('--eta_from', default=None)
 p.add_argument('--names', nargs='+', default=None, help='Datasets (default: the 11 datasets of src/experiments.py, or those of benchmarks/literati_data.py).')
 p.add_argument('--suite', default='ours', choices=['ours', 'literati'], help="Datasets: 'ours' (data/preprocessed) or 'literati' (benchmarks/output/literati_data).")
@@ -55,15 +82,28 @@ from experiments import arguments
 
 DATASETS = ['monk1', 'monk2', 'monk3', 'zoo', 'tictactoe', 'balance', 'careval', 'lymph', 'nursery', 'mushroom', 'krvskp']
 METHODS = {'branches-binary': dict(data='onehot', runner='branches'),
+           'branches-1thread': dict(data='onehot', runner='branches', threads=1),
            'branches-multiway': dict(data='ordinal', runner='branches'),
            'literati': dict(data='onehot', runner='literati', discretizer='multivariate', max_order=1),
            'literati-uni': dict(data='onehot', runner='literati', discretizer='univariate', max_order=1),
            'literati-ord': dict(data='ordinal', runner='literati', discretizer='univariate', max_order=3),
            'literati-prequant': dict(data='onehot', runner='literati', discretizer='univariate', max_order=1),
            'branches-adaptive': dict(data='raw', runner='adaptive', discretizer='cart'),
-           'branches-quantile': dict(data='raw', runner='adaptive', discretizer='quantile')}
+           'branches-quantile': dict(data='raw', runner='adaptive', discretizer='quantile'),
+           'streed': dict(data='onehot', runner='baseline'),
+           'contree': dict(data='onehot', runner='baseline', suite_data='raw'),
+           'dl85': dict(data='onehot', runner='baseline'),
+           'dpdt': dict(data='onehot', runner='baseline', suite_data='raw'),
+           'gosdt': dict(data='onehot', runner='baseline'),
+           'gosdt-guess': dict(data='onehot', runner='baseline', suite_data='raw', suites=('literati',)),
+           'licketysplit': dict(data='onehot', runner='baseline'),
+           'lds-dl85': dict(data='onehot', runner='baseline'),
+           'ca-dl85': dict(data='onehot', runner='baseline'),
+           'blossom': dict(data='onehot', runner='baseline', two_classes=True),
+           'cart': dict(data='onehot', runner='baseline', suite_data='raw')}
 ADAPTIVE = os.path.join(B, 'adaptive', 'target', 'release', 'adaptive')
 LITERATI_DATA = os.path.join(B, 'output', 'literati_data')
+STOP = os.path.join(B, 'output', 'STOP')   # While this file exists, no new run starts (the run in progress ends normally).
 if args.suite == 'literati':
     stats = json.load(open(os.path.join(LITERATI_DATA, 'datasets.json')))
     DATASETS = sorted(stats, key=lambda n: stats[n]['samples'] * stats[n]['binarised_features'])
@@ -72,6 +112,11 @@ if args.suite == 'literati':
 literati_python = args.literati_python or os.path.join(B, 'output', 'literati-venv', 'bin', 'python')
 if any(METHODS[m]['runner'] == 'literati' for m in args.methods) and not os.path.exists(literati_python):
     sys.exit('Literati is not installed: %s not found (see benchmarks/README.md).' % literati_python)
+baselines_python = args.baselines_python or os.path.join(B, 'output', 'baselines-venv', 'bin', 'python')
+if any(METHODS[m]['runner'] == 'baseline' for m in args.methods) and not os.path.exists(baselines_python):
+    sys.exit('The baselines are not installed: %s not found (see benchmarks/README.md).' % baselines_python)
+if 'blossom' in args.methods and not os.path.exists(os.path.join(B, 'output', 'blossom', 'bin', 'blossom')):
+    sys.exit('Blossom is not built: benchmarks/output/blossom/bin/blossom not found (see benchmarks/README.md).')
 if any(METHODS[m]['runner'] == 'adaptive' for m in args.methods) and not os.path.exists(ADAPTIVE):
     sys.exit('The adaptive search is not built: cargo build --release --manifest-path benchmarks/adaptive/Cargo.toml')
 
@@ -89,20 +134,40 @@ def encoding(name):
     return arguments[name]['encoding']
 
 
+def kind(method):
+    """The data a method reads: METHODS[method]['data'], or its 'suite_data' on the Literati datasets."""
+    m = METHODS[method]
+    if args.suite == 'literati' and (method == 'literati' or 'suite_data' in m):
+        return m.get('suite_data', 'raw')
+    return m['data']
+
+
+def per_depth(method):
+    """Methods run once per depth, without lambda."""
+    return method in ('dl85', 'lds-dl85', 'ca-dl85', 'dpdt', 'blossom') or (method == 'contree' and args.suite == 'literati')
+
+
+def two_classes(name):
+    return stats[name]['classes'] == 2 if args.suite == 'literati' else arguments[name]['encoding'] == 'binary'
+
+
 todo = []
 for name in (args.names or DATASETS):
     for depth in args.depths:
         for lambd in args.lambdas:
             for method in args.methods:
                 m = METHODS[method]
-                if args.suite == 'literati' and m['runner'] == 'literati':
-                    m = dict(m, data='raw' if m['data'] == 'onehot' and method == 'literati' else m['data'])
-                if not os.path.exists(data_file(name, m['data'])) or (depth == 0 and m['runner'] == 'literati'):
-                    continue   # No ordinal encoding of krvskp; Literati needs a depth limit.
-                todo.append((name, method, lambd, depth))
+                if not os.path.exists(data_file(name, kind(method))) or (depth == 0 and m['runner'] in ('literati', 'baseline')):
+                    continue   # No ordinal encoding of krvskp; Literati and the baselines need a depth limit.
+                if args.suite not in m.get('suites', (args.suite,)) or (m.get('two_classes') and not two_classes(name)):
+                    continue   # gosdt-guess on the numerical features of the Literati datasets only; Blossom: two classes.
+                run = (name, method, 0.0 if per_depth(method) else lambd, depth)
+                if run not in todo:
+                    todo.append(run)
 key = lambda r: (r['name'], r['method'], r['lambd'], r['max_depth'])
 if args.resume and os.path.exists(args.out):
-    done_runs = {key(r) for r in map(json.loads, open(args.out))}
+    last = {key(r): r['status'] for r in map(json.loads, open(args.out))}
+    done_runs = {k for k, status in last.items() if not (args.retry_errors and status == 'error')}
     todo = [t for t in todo if t not in done_runs]
 previous = {}
 if args.eta_from:
@@ -124,15 +189,16 @@ def descendants(pid):
 
 
 def command(name, method, lambd, depth):
-    m = METHODS[method]
-    if args.suite == 'literati' and method == 'literati':
-        m = dict(m, data='raw')
+    m = dict(METHODS[method], data=kind(method))
+    if m['runner'] == 'baseline':
+        return [baselines_python, '-u', os.path.join(B, 'baselines_run.py'), '--method', method, '--path', data_file(name, m['data']), '--lambd', str(lambd),
+                '--max_depth', str(depth), '--time_limit', str(args.time_limit)]
     if m['runner'] == 'adaptive':
         return [ADAPTIVE, data_file(name, m['data']), str(lambd), str(depth), str(args.time_limit), str(args.limit_gb), '16', '100', m['discretizer']]   # print_iter 100: the time limit is checked at the progress reports.
     if m['runner'] == 'branches':
         return ['uv', 'run', '--project', R, 'python', '-u', os.path.join(B, 'branches_run.py'), '--path', data_file(name, m['data']),
                 '--encoding', 'ordinal' if m['data'] == 'ordinal' else encoding(name),
-                '--lambd', str(lambd), '--max_depth', str(depth), '--batch', '-1', '--threads', str(args.threads), '--time_limit', str(args.time_limit),
+                '--lambd', str(lambd), '--max_depth', str(depth), '--batch', '-1', '--threads', str(m.get('threads', args.threads)), '--time_limit', str(args.time_limit),
                 '--memory_limit_gb', str(args.limit_gb)]
     return [literati_python, '-u', os.path.join(B, 'literati_run.py'), '--path', data_file(name, m['data']), '--lambd', str(lambd), '--max_depth', str(depth),
             '--max_order', str(m['max_order']), '--discretizer', m['discretizer'], '--n_candidates', '16', '--time_limit', str(args.time_limit),
@@ -164,22 +230,30 @@ print('%d runs, %d datasets, depths %s, lambdas %s, methods %s; time limit %g s,
 limit = (args.limit_gb + 2) * 1024**3
 env = dict(os.environ, RAYON_NUM_THREADS=str(args.threads))
 with open(args.out, 'a') as f:
+    stopped = False
     for done, (name, method, lambd, depth) in enumerate(todo):
+        if os.path.exists(STOP):   # Stop between two runs; --resume continues from the next one.
+            stopped = True
+            break
         progress(done, 'running: %s, %s, lambda %g, depth %d' % (name, method, lambd, depth))
         log_out, log_err = tempfile.TemporaryFile('w+'), tempfile.TemporaryFile('w+')   # Not pipes: a run printing more than 64 KB would block.
         proc = subprocess.Popen(command(name, method, lambd, depth), stdout=log_out, stderr=log_err, text=True, env=env)
-        peak, killed, t0 = 0, False, time.time()
+        peak, killed, overtime, t0 = 0, False, False, time.time()
         while proc.poll() is None:
             fp = max(map(footprint, descendants(proc.pid)))
             peak = max(peak, fp)
             if fp > limit:
                 subprocess.run(['pkill', '-9', '-P', str(proc.pid)]); proc.kill(); killed = True
+            elif time.time() - t0 > args.time_limit + args.grace:   # A method without a time limit of its own (DPDT).
+                subprocess.run(['pkill', '-9', '-P', str(proc.pid)]); proc.kill(); overtime = True
             time.sleep(1)
         log_out.seek(0); log_err.seek(0)
         out, err = log_out.read(), log_err.read()
         res = dict(name=name, method=method, lambd=lambd, max_depth=depth, peak_gb=peak / 1024**3, wall=time.time() - t0)
         if killed:
             res['status'] = 'killed'   # Memory limit exceeded by 2 GB.
+        elif overtime:
+            res['status'] = 'timeout'   # Stopped at the time limit plus the grace period, no tree.
         elif proc.returncode != 0:
             res.update(status='error', error=err[-1000:])
         else:
@@ -191,5 +265,9 @@ with open(args.out, 'a') as f:
         sys.stdout.write('\r\033[K%-10s %-18s lambda %-6g depth %d  %-9s peak %6.2f GB  wall %5.0f s  objective %s  (acc %s, %s splits, depth %s)\n' % (
             name, method, lambd, depth, res['status'], res['peak_gb'], res['wall'], '%.4f' % res['objective'] if 'objective' in res else '-',
             '%.4f' % res['accuracy'] if 'accuracy' in res else '-', res.get('splits', '-'), res.get('depth', '-')))
-    progress(len(todo), 'done')
-    print('\n\nFinished in %s. Results: %s' % (fmt(time.time() - t_start), args.out))
+    if stopped:
+        print('\n\nStopped by %s after %d/%d runs, in %s. Remove it and rerun with --resume to continue. Results: %s'
+              % (STOP, done, len(todo), fmt(time.time() - t_start), args.out))
+    else:
+        progress(len(todo), 'done')
+        print('\n\nFinished in %s. Results: %s' % (fmt(time.time() - t_start), args.out))

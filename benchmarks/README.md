@@ -17,7 +17,7 @@ of the repository; their outputs go to `benchmarks/output/` (ignored by git), un
 | `summary_table.py` | Summary table of the main README: Python implementation, serial and parallel Rust searches (`results/summary_comparison.csv`). |
 | `batch_sweep.py`, `batch_report.py`, `batch_compare.py` | Batch search (`solve(batch=k, threads=t)`): sweep of the batch size on the experiments with the Rust command-line runner (peak memory with `/usr/bin/time -l`), with a progress bar; report of its validity (same objective as the serial search), work (expansions), rounds and estimated parallel speedup; comparison with the serial search on the full experiments (tables of the main README, `results/batch_comparison.csv`). |
 | `literati_compare.py`, `literati_run.py`, `branches_run.py`, `literati_data.py`, `literati_table.py` | Comparison with Literati (Upadhya and Cohen, NeurIPS 2026, https://arxiv.org/abs/2609.09299), on the datasets of `src/experiments.py` (`--suite ours`: Literati on the one-hot data, Branches with binary and with multiway splits) and on the 24 datasets of the Literati paper (`--suite literati`, exported by `literati_data.py`: numerical features for Literati, binarised with 16 quantiles per feature for Branches as the paper did, and the adaptive search below), over a grid of depth limits and penalties. Every run in its own process with a time limit and a memory limit (the best tree found so far is reported), peak memory sampled every second, progress bar and ETA; tables with one group of columns per method (objective, accuracy, splits, time, memory), `results/literati_comparison.csv`. |
-| `fronts_report.py` | Accuracy/complexity fronts of the comparison with Literati, from `literati_compare.py` run over a grid of lambdas: one figure per dataset with a row per depth (front of training accuracy against leaves, runtime per lambda, peak memory per lambda; filled markers for proven optima, hollow for runs stopped at a limit), the same figures for Branches with binary splits against Literati only (`binary_vs_literati/`, with an overview of the fronts), and a report (time to produce each front, proofs, memory; every lambda). Multiway trees count the leaves of their compact form (`plot_tree(compact=True)`), recorded by `branches_run.py`. `results/fronts_ours.csv`, `results/fronts_literati.csv`. |
+| `fronts_report.py` | Accuracy/complexity fronts of the comparison with Literati, from `literati_compare.py` run over a grid of lambdas: one figure per dataset with a row per depth (front of training accuracy against leaves, runtime per lambda, peak memory per lambda; filled markers for proven optima, hollow for runs stopped at a limit), every method that gives a front in the same figures (with and without Branches with multiway splits, in `with_multiway/` and `without_multiway/`, on the categorical datasets), with an overview of the fronts, and a report (time to produce each front, proofs, memory; every lambda). Multiway trees count the leaves of their compact form (`plot_tree(compact=True)`), recorded by `branches_run.py`. `results/fronts_categorical.csv`, `results/fronts_numerical.csv`. |
 | `adaptive/` | Standalone experiment (a Rust crate using `rust/` as a library, which it does not modify): the serial search of Branches with Literati's adaptive discretization of numerical features, the 16 thresholds of a CART tree fitted on the examples of each branch, the branches identified by their examples and depth. Exact over that search space, which is Literati's, not over all trees. A second discretizer takes the 16 quantiles of every feature over the examples of each branch (`quantile`). `cargo build --release --manifest-path benchmarks/adaptive/Cargo.toml`; methods `branches-adaptive` and `branches-quantile` of `literati_compare.py --suite literati`. |
 | `memory.py`, `runtime.py`, `runtime_teardown.py` | Memory of the search graph and peak RSS; best-of-k runtime of `solve()`; runtime of `solve()` and of the teardown of the search graph. |
 
@@ -81,13 +81,42 @@ uv run python benchmarks/literati_table.py benchmarks/output/literati_suite.json
 
 The accuracy/complexity fronts (lambda swept at every depth; 60 s and 18 GB per run; about 1 h and 2.5 h on an Apple M4 Pro):
 ```
-uv run python benchmarks/literati_compare.py --out benchmarks/output/fronts_ours.jsonl --limit_gb 18 --time_limit 60 --methods branches-binary branches-multiway literati --depths 4 5 6 --lambdas 0.0005 0.001 0.002 0.005 0.01 0.02 0.05
-uv run python benchmarks/literati_compare.py --suite literati --out benchmarks/output/fronts_literati.jsonl --limit_gb 18 --time_limit 60 --methods branches-binary branches-adaptive literati --depths 4 6 --lambdas 0.0005 0.002 0.005 0.02 0.05 --names bank raisin wilt segment fault page room bean magic pendigits adult electricity
-uv run --with matplotlib python benchmarks/fronts_report.py benchmarks/output/fronts_ours.jsonl --out benchmarks/output/fronts_ours --csv results/fronts_ours.csv
-uv run --with matplotlib python benchmarks/fronts_report.py benchmarks/output/fronts_literati.jsonl --out benchmarks/output/fronts_literati --csv results/fronts_literati.csv
+uv run python benchmarks/literati_compare.py --out benchmarks/output/fronts_categorical.jsonl --limit_gb 18 --time_limit 60 --methods branches-binary branches-multiway literati --depths 4 5 6 --lambdas 0.0005 0.001 0.002 0.005 0.01 0.02 0.05
+uv run python benchmarks/literati_compare.py --suite literati --out benchmarks/output/fronts_numerical.jsonl --limit_gb 18 --time_limit 60 --methods branches-binary branches-adaptive literati --depths 4 6 --lambdas 0.0005 0.002 0.005 0.02 0.05 --names bank raisin wilt segment fault page room bean magic pendigits adult electricity
+uv run --with matplotlib python benchmarks/fronts_report.py benchmarks/output/fronts_categorical.jsonl --out benchmarks/output/fronts_categorical --csv results/fronts_categorical.csv
+uv run --with matplotlib python benchmarks/fronts_report.py benchmarks/output/fronts_numerical.jsonl --out benchmarks/output/fronts_numerical --csv results/fronts_numerical.csv
 ```
 Literati runs with 4 threads, Branches with binary and multiway splits with the batch search on 4 threads, and the
 adaptive search of `adaptive/` on one thread.
+
+The other baselines (`baselines_run.py`; its docstring gives each method's objective and settings) run in their own
+virtualenv: the optimal baselines of the Literati paper (STreeD, ConTree, DL8.5, DPDT), and GOSDT (exact, and with the
+threshold guesses and reference labels of McTavish et al. on the numerical features of the Literati datasets),
+LicketySPLIT, LDS-DL8.5 and CA-DL8.5 (pytrees-rs), Blossom and CART pruned for the objective of Branches. GOSDT, GOSDT with
+guesses, LicketySPLIT and CART optimise the objective of Branches (a penalty per leaf gives the same optimum) and get a
+front from the sweep of lambda; DL8.5, LDS-DL8.5, CA-DL8.5 and Blossom minimise the misclassification under the depth
+limit only (one tree per depth: DL8.5's custom leaf error does not give the penalised optimum), and DPDT returns its own
+front. GOSDT matches the proven optima of Branches on every run it completed (monk1, careval, tictactoe, lymph, depths 4
+and 6, lambda 0.0005 to 0.05). Blossom handles two classes only and is built from its sources (it needs Boost):
+```
+uv venv --python 3.12 benchmarks/output/baselines-venv
+uv pip install --python benchmarks/output/baselines-venv/bin/python pystreed pycontree pydl8.5 gosdt licketysplit pytrees-rs   # DPDT: from its repository
+brew install boost
+git clone https://gitlab.laas.fr/ehebrard/blossom.git benchmarks/output/blossom
+(cd benchmarks/output/blossom && echo "BOOSTDIR=/opt/homebrew/include" > boost_home && make bin/blossom)
+```
+The fronts of these baselines are added to the same results, both parts in turn (`--resume` skips the runs recorded):
+```
+uv run python benchmarks/literati_compare.py --out benchmarks/output/fronts_categorical.jsonl --limit_gb 18 --time_limit 60 --methods cart licketysplit gosdt lds-dl85 ca-dl85 blossom --depths 4 5 6 --lambdas 0.0005 0.001 0.002 0.005 0.01 0.02 0.05 --resume
+uv run python benchmarks/literati_compare.py --suite literati --out benchmarks/output/fronts_numerical.jsonl --limit_gb 18 --time_limit 60 --methods cart licketysplit gosdt gosdt-guess lds-dl85 ca-dl85 blossom --depths 4 6 --lambdas 0.0005 0.002 0.005 0.02 0.05 --names bank raisin wilt segment fault page room bean magic pendigits adult electricity --resume
+```
+`fronts_report.py` draws them in the same figures as Branches, Literati, STreeD and DPDT; the methods with one tree per
+depth are in its report only. All these baselines run on one thread (only GOSDT has a
+parallel option, `worker_limit`, which its authors warn may deadlock), so Branches with binary splits also runs on one
+thread, method `branches-1thread` (batch search with all the tips, its fastest search on one thread), with the same grids
+(`--methods branches-1thread`).
+To stop a comparison between two runs, create the file `benchmarks/output/STOP` (the run in progress ends normally and no
+new run starts); remove it and rerun with `--resume` to continue.
 
 The Rust search can also be run without Python, with the command-line runner of `rust/` (one JSON line per run):
 ```

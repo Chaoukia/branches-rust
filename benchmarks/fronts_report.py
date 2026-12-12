@@ -5,7 +5,8 @@ for every dataset, one figure with a row per depth limit and three panels per ro
   - the front: training accuracy against the number of leaves of the tree of every lambda, the non-dominated trees of
     each method joined by a line; a filled marker is a proven optimum, a hollow one a run stopped at the time or
     memory limit (its tree is not on the method's true front);
-  - the time of each lambda: the search's own runtime (solve() of Branches, fit() of Literati), excluding the start of
+  - the time of each lambda (not for DPDT, whose single fit per depth returns its whole front: its time and memory, not
+    comparable with those of one lambda, are in the report): the search's own runtime (solve() of Branches, fit() of Literati), excluding the start of
     the process and the loading of the data; the wall time of the run when the run was killed; runs under 1 ms are
     drawn at 1 ms;
   - the peak memory of each lambda.
@@ -15,10 +16,17 @@ binary trees leaves = splits + 1. For multiway trees, the leaves are those of th
 the categories of a split whose subtrees are identical are grouped into one child), taken from the records'
 leaves_compact, or from <results>_compact.jsonl when the runs predate that field.
 
-Also draws the same figures for Branches with binary splits against Literati alone (their trees are much smaller than
-the multiway ones, which stretch the x-axis of the fronts), and an overview of their fronts on all the datasets, in
-<out>/binary_vs_literati. A sweep of lambda reaches only the trees on the convex hull of a method's front (lambda
-is the slope of the supporting line), for every method alike.
+The figures show every method that gives a front: Branches (binary splits, on 4 threads and on 1, multiway splits,
+adaptive discretization), Literati, STreeD, DPDT, GOSDT, GOSDT with guesses, LicketySPLIT and CART. DL8.5, LDS-DL8.5,
+CA-DL8.5 and Blossom (one unpenalised tree per depth, far to the right of the fronts) are left out; they stay in the
+report. With Branches with multiway splits among the results (the categorical datasets), the figures are drawn twice:
+with it in <out>/with_multiway and without it in <out>/without_multiway, since its larger trees stretch the x-axis of
+the fronts; otherwise in <out>. Each folder also holds an overview of the fronts of all the datasets.
+
+A filled marker is a completed run: a proven optimum for the exact methods (Branches, Literati, STreeD, GOSDT), not
+for GOSDT with guesses (optimal over the guessed thresholds at best), LicketySPLIT, CART and DPDT (heuristics). A sweep
+of lambda reaches only the trees on the convex hull of a method's front (lambda is the slope of the supporting line),
+for every method alike.
 
 Where two methods return the same trees, their fronts coincide: the method drawn first has a wider line and larger
 markers, so that it shows around the other.
@@ -27,7 +35,7 @@ Also writes a Markdown report: per dataset and depth, the time to produce the wh
 proofs, the peak memory, the best accuracy; then, per lambda, the accuracy, leaves, time, memory and status of every
 method. With --csv, saves the records.
 
-Usage: uv run --with matplotlib python benchmarks/fronts_report.py benchmarks/output/fronts_ours.jsonl --out benchmarks/output/fronts_ours [--csv results/fronts_ours.csv]
+Usage: uv run --with matplotlib python benchmarks/fronts_report.py benchmarks/output/fronts_categorical.jsonl --out benchmarks/output/fronts_categorical [--csv results/fronts_categorical.csv]
 """
 import os, json, argparse
 import pandas as pd
@@ -59,18 +67,34 @@ if args.csv:
     # With the compact leaves (column leaves) and the time used in the figures; counts as integers despite missing values.
     df.astype({c: 'Int64' for c in counts}).to_csv(args.csv, index=False)
 
-# Fixed identity per method (categorical slots 1-3 of the reference palette, validated all-pairs; marker shapes as the
-# secondary encoding). Branches-multiway and branches-adaptive never appear in the same figure: they share slot 3.
-STYLE = {'branches-binary': ('#257de0', 'o', 'Branches, binary splits'),
-         'literati': ('#f47230', 's', 'Literati'),
-         'branches-multiway': ('#00b894', '^', 'Branches, multiway splits'),
-         'branches-adaptive': ('#00b894', '^', 'Branches, adaptive discretization')}
+# Fixed identity per method: the eight categorical slots of the reference palette in their order, a marker shape per
+# method as the secondary encoding, and a line style. Up to ten methods share a figure, so two variants take the hue of
+# the method they vary, with a dashed line and their own marker: Branches on 1 thread (a darker step of Branches' blue,
+# drawn over its wider line) and GOSDT with guesses (GOSDT's hue). Branches-multiway and branches-adaptive never appear
+# in the same results: they share slot 3. Slots 4 and 5 are below 3:1 contrast on white: report.md is the table view.
+STYLE = {'branches-binary': ('#257de0', 'o', '-', 'Branches, binary splits'),
+         'branches-1thread': ('#0d4a96', 'h', '--', 'Branches, binary splits, 1 thread'),
+         'literati': ('#f47230', 's', '-', 'Literati'),
+         'branches-multiway': ('#00b894', '^', '-', 'Branches, multiway splits'),
+         'branches-adaptive': ('#00b894', '^', '-', 'Branches, adaptive discretization'),
+         'streed': ('#f2a600', 'v', '-', 'STreeD'),
+         'gosdt': ('#ee7fac', 'D', '-', 'GOSDT'),
+         'gosdt-guess': ('#ee7fac', '*', '--', 'GOSDT with guesses'),
+         'cart': ('#008a17', 'P', '-', 'CART, pruned (heuristic)'),
+         'dpdt': ('#6a4ce2', 'X', '-', 'DPDT (own penalty)'),
+         'licketysplit': ('#ec4647', '<', '-', 'LicketySPLIT (heuristic)')}
 TEXT, TEXT2, GRID, SURFACE = '#191919', '#666666', '#e6e6e6', '#ffffff'
-ORDER = ['branches-binary', 'literati', 'branches-multiway', 'branches-adaptive']
+ORDER = ['branches-binary', 'branches-1thread', 'literati', 'branches-multiway', 'branches-adaptive', 'streed', 'contree', 'dl85', 'dpdt', 'gosdt', 'gosdt-guess',
+         'licketysplit', 'lds-dl85', 'ca-dl85', 'cart', 'blossom']
 methods = [m for m in ORDER if m in set(df.method)]
 # Drawn first, widest: the line width and marker size of each method by its position.
-WIDTH = {m: w for m, w in zip(methods, (4.5, 2.0, 2.0))}
-SIZE = {m: s for m, s in zip(methods, (95, 40, 40))}
+WIDTH = {m: 4.5 if i == 0 else 2.0 for i, m in enumerate(methods)}
+SIZE = {m: 95 if i == 0 else 40 for i, m in enumerate(methods)}
+# Methods run once per depth, without lambda (DL8.5, DPDT, ConTree on numerical data): no time or memory per lambda.
+PER_DEPTH = {m for m in methods if (df[df.method == m].lambd == 0).all()}
+# Methods in the figures: those that give a front (not DL8.5, LDS-DL8.5, CA-DL8.5 and Blossom, whose single unpenalised
+# tree per depth stretches the x-axis: report only).
+plotted = [m for m in methods if m in STYLE]
 names = list(dict.fromkeys(df.name))
 ok = df[df.accuracy.notna()] if 'accuracy' in df else df.iloc[0:0]
 plt.rcParams.update({'font.size': 9, 'axes.edgecolor': GRID, 'axes.labelcolor': TEXT2, 'xtick.color': TEXT2, 'ytick.color': TEXT2,
@@ -94,32 +118,47 @@ def style_axes(ax):
 
 
 def points(ax, d, m, x, y):
-    color, marker, _ = STYLE[m]
+    color, marker = STYLE[m][:2]
     for complete, face in ((True, color), (False, SURFACE)):
         q = d[(d.status == 'complete') == complete]
         ax.scatter(q[x], q[y], s=SIZE[m], marker=marker, facecolors=face, edgecolors=color, linewidths=1.6, zorder=3 + methods.index(m))
 
 
+def trees_of(d):
+    """The trees of the runs `d`: DPDT returns one per penalty of its grid (column trees), the others one per run."""
+    if 'trees' not in d or not d.trees.map(lambda t: isinstance(t, list)).any():
+        return d
+    rows = [dict(t, status=r['status']) for r in d.to_dict('records') for t in (r['trees'] if isinstance(r['trees'], list) else [])]
+    return pd.DataFrame(rows) if rows else d
+
+
 def front_panel(ax, name, depth, subset):
     """The front of each method of `subset` on dataset `name` at depth `depth`."""
     for m in subset:
-        d = ok[(ok.name == name) & (ok.max_depth == depth) & (ok.method == m)]
+        d = trees_of(ok[(ok.name == name) & (ok.max_depth == depth) & (ok.method == m)])
         if len(d):
             f = front(d)
-            ax.plot(f.leaves, f.accuracy, color=STYLE[m][0], linewidth=WIDTH[m], solid_joinstyle='round', solid_capstyle='round', zorder=2)
+            ax.plot(f.leaves, f.accuracy, color=STYLE[m][0], linestyle=STYLE[m][2], linewidth=WIDTH[m], solid_joinstyle='round', solid_capstyle='round', zorder=2)
             points(ax, d, m, 'leaves', 'accuracy')
     ax.set_xlabel('leaves'); ax.set_ylabel('training accuracy')
     ax.xaxis.set_major_locator(MaxNLocator(integer=True))   # Leaves are whole numbers.
     style_axes(ax)
 
 
-def legend(fig, subset, top):
-    label = lambda m: STYLE[m][2] + (' (compact)' if m == 'branches-multiway' else '')
-    handles = [plt.Line2D([], [], color=STYLE[m][0], marker=STYLE[m][1], linewidth=WIDTH[m], markersize=7, label=label(m)) for m in subset]
-    handles += [plt.Line2D([], [], color=TEXT2, marker='o', linestyle='', markersize=7, label='proven optimal'),
+def legend(fig, subset, top=None):
+    """Legend above the panels: the methods, then the meaning of filled and hollow markers; on two rows past five
+    entries, and on more if the figure is too narrow for them. The space it takes is reserved from the height of the
+    figure."""
+    label = lambda m: STYLE[m][3] + (' (compact)' if m == 'branches-multiway' else '')
+    handles = [plt.Line2D([], [], color=STYLE[m][0], marker=STYLE[m][1], linestyle=STYLE[m][2], linewidth=WIDTH[m], markersize=7, label=label(m)) for m in subset]
+    handles += [plt.Line2D([], [], color=TEXT2, marker='o', linestyle='', markersize=7, label='completed (proven optimal if exact)'),
                 plt.Line2D([], [], color=TEXT2, marker='o', markerfacecolor=SURFACE, linestyle='', markersize=7, label='stopped at a limit')]
-    fig.legend(handles=handles, loc='upper center', ncol=len(handles), bbox_to_anchor=(0.5, 1.0), fontsize=9, labelcolor=TEXT)
-    fig.tight_layout(rect=(0, 0, 1, top))
+    rows = 1 if len(handles) <= 5 else 2
+    ncol = min(math.ceil(len(handles) / rows), max(1, int(fig.get_size_inches()[0] // 2.5)))   # An entry takes about 2.5 inches.
+    rows = math.ceil(len(handles) / ncol)
+    fig.legend(handles=handles, loc='upper center', ncol=ncol, bbox_to_anchor=(0.5, 1.0), fontsize=9, labelcolor=TEXT)
+    height = fig.get_size_inches()[1]
+    fig.tight_layout(rect=(0, 0, 1, 1 - (0.12 + 0.28 * rows) / height))
 
 
 def log_axes(ax):
@@ -142,10 +181,10 @@ def dataset_figure(name, subset, path):
         ax_f, ax_t, ax_m = axes[row]
         front_panel(ax_f, name, depth, present)
         ax_f.set_title('%s, depth %d: front' % (name, depth), loc='left')
-        for m in present:
+        for m in [m for m in present if m not in PER_DEPTH]:
             dall = df[(df.name == name) & (df.max_depth == depth) & (df.method == m)].sort_values('lambd')
             for ax, y in ((ax_t, 'time'), (ax_m, 'peak_gb')):
-                ax.plot(dall.lambd, dall[y], color=STYLE[m][0], linewidth=WIDTH[m], zorder=2)
+                ax.plot(dall.lambd, dall[y], color=STYLE[m][0], linestyle=STYLE[m][2], linewidth=WIDTH[m], zorder=2)
                 points(ax, dall, m, 'lambd', y)
         ax_t.set_xscale('log'); ax_t.set_yscale('log'); ax_t.set_xlabel('lambda'); ax_t.set_ylabel('runtime (s)')
         ax_t.set_title('time per lambda', loc='left')
@@ -154,36 +193,37 @@ def dataset_figure(name, subset, path):
         for ax in (ax_t, ax_m):
             style_axes(ax)
             log_axes(ax)
-    legend(fig, present, 0.97 if len(depths) > 2 else 0.95)
+    legend(fig, present)
     fig.savefig(path, dpi=130, facecolor=SURFACE)
     plt.close(fig)
 
 
-# One figure per dataset with every method.
-for name in names:
-    dataset_figure(name, methods, os.path.join(args.out, name + '.png'))
-
-# The same figures for Branches with binary splits against Literati only, without the third method, whose larger trees
-# stretch the x-axis of the fronts, in <out>/binary_vs_literati; with an overview of the fronts of all the datasets.
-pair = [m for m in ('branches-binary', 'literati') if m in methods]
-if len(pair) == 2:
-    pair_dir = os.path.join(args.out, 'binary_vs_literati')
-    os.makedirs(pair_dir, exist_ok=True)
+def figures(subset, folder):
+    """The figure of every dataset for the methods of `subset`, and an overview of their fronts, in `folder`."""
+    os.makedirs(folder, exist_ok=True)
     all_depths = sorted(set(df.max_depth))
     overview, grid = plt.subplots(len(names), len(all_depths), figsize=(4.2 * len(all_depths), 3.0 * len(names)), squeeze=False)
     for i, name in enumerate(names):
-        dataset_figure(name, pair, os.path.join(pair_dir, name + '.png'))
+        dataset_figure(name, subset, os.path.join(folder, name + '.png'))
         depths = sorted(set(df[df.name == name].max_depth))
         for depth in all_depths:
             ax = grid[i][all_depths.index(depth)]
             if depth in depths:
-                front_panel(ax, name, depth, pair)
+                front_panel(ax, name, depth, subset)
                 ax.set_title('%s, depth %d' % (name, depth), loc='left')
             else:
                 ax.set_visible(False)
-    legend(overview, pair, 1 - 0.35 / (3.0 * len(names)))
-    overview.savefig(os.path.join(pair_dir, 'overview.png'), dpi=110, facecolor=SURFACE)
+    legend(overview, subset)
+    overview.savefig(os.path.join(folder, 'overview.png'), dpi=110, facecolor=SURFACE)
     plt.close(overview)
+
+
+# With and without Branches with multiway splits, whose larger trees stretch the x-axis of the fronts.
+if 'branches-multiway' in plotted:
+    figures(plotted, os.path.join(args.out, 'with_multiway'))
+    figures([m for m in plotted if m != 'branches-multiway'], os.path.join(args.out, 'without_multiway'))
+else:
+    figures(plotted, args.out)
 
 # Report.
 mark = lambda r: {'complete': '', 'memory': ' †', 'timeout': ' ‡'}.get(r['status'], ' ×')
@@ -202,14 +242,17 @@ for name in names:
             cells += [('%.1f s' % d.time.sum()) if d.time.sum() < 100 else ('%.0f s' % d.time.sum()), '%d/%d' % ((d.status == 'complete').sum(), len(d)), '%.2f GB' % d.peak_gb.max(),
                       '%.4f' % acc if acc == acc else '×']
         lines.append('| %s | %d | %s |' % (name, depth, ' | '.join(cells)))
-lines += ['\n## Per lambda\n', '| Dataset | Depth | lambda | ' + ' | '.join('%s accuracy | leaves | time | memory' % m for m in methods) + ' |',
-          '|---|---|---|' + '---|' * (4 * len(methods))]
+swept = [m for m in methods if m not in PER_DEPTH]
+lines += ['\nMethods with one run per depth (%s): their time is that of the run, which returns their whole front (DPDT) or a single tree.\n'
+          % (', '.join(sorted(PER_DEPTH)) or 'none')]
+lines += ['\n## Per lambda\n', '| Dataset | Depth | lambda | ' + ' | '.join('%s accuracy | leaves | time | memory' % m for m in swept) + ' |',
+          '|---|---|---|' + '---|' * (4 * len(swept))]
 by = {(r['name'], r['method'], r['lambd'], r['max_depth']): r for r in df.to_dict('records')}
 for name in names:
     for depth in sorted(set(df[df.name == name].max_depth)):
-        for lambd in sorted(set(df[(df.name == name) & (df.max_depth == depth)].lambd)):
+        for lambd in sorted(set(df[(df.name == name) & (df.max_depth == depth) & df.method.isin(swept)].lambd)):
             cells = []
-            for m in methods:
+            for m in swept:
                 r = by.get((name, m, lambd, depth))
                 if r is None:
                     cells += [''] * 4
@@ -219,9 +262,9 @@ for name in names:
                     t = r['time']
                     cells += ['%.4f%s' % (r['accuracy'], mark(r)), '%d' % r['leaves'], ('%.3f s' % t) if t < 1 else ('%.1f s' % t), '%.2f GB' % r['peak_gb']]
             lines.append('| %s | %d | %g | %s |' % (name, depth, lambd, ' | '.join(cells)))
-lines += ['\n## Totals per method\n', '| Method | Runs | Proven | Total time | Mean time per lambda | Mean peak memory |', '|---|---|---|---|---|---|']
+lines += ['\n## Totals per method\n', '| Method | Runs | Proven | Total time | Mean time per run | Mean peak memory |', '|---|---|---|---|---|---|']
 for m in methods:
     d = df[df.method == m]
     lines.append('| %s | %d | %d | %.2f h | %.1f s | %.2f GB |' % (m, len(d), (d.status == 'complete').sum(), d.time.sum() / 3600, d.time.mean(), d.peak_gb.mean()))
 open(os.path.join(args.out, 'report.md'), 'w').write('\n'.join(lines) + '\n')
-print('%d figures and report.md in %s' % (len(names), args.out))
+print('figures of %d datasets and report.md in %s' % (len(names), args.out))
