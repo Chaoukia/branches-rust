@@ -174,6 +174,24 @@ uv run python experiments.py
 
 The results are summarised and saved in ```results/experiments.csv```, and the tree of each experiment is saved in ```trees/```; both overwrite the files included in the repository. Each search is stopped by the time limit of 5 minutes, and by nothing else: the number of iterations is not limited. Several experiments (krvskp, lymph, lymph-f) build search graphs that exhaust the memory of any machine within a minute: set a memory limit below the RAM of the machine with ```--memory_limit``` (in GB), e.g. ```uv run python experiments.py --memory_limit 16```; the full run then takes a few minutes.
 
+## Hybrid search (binary encodings)
+
+On this branch, the search with the binary encodings (```'binary'``` and ```'multi'```, ```rust/src/binary.rs```) is a new search, *hybrid Branches*; the search with the ordinal encoding (multiway splits) is unchanged. The classic search described in the next sections is kept on the branch ```classic-branches```. The bounds are those of Branches: a branch is valued as the terminal action or as a split classifying all its examples correctly. What changes is how the AND/OR graph is explored (a branch is an OR node, which takes the terminal action or one of its splits; a split is an AND node, both of whose children must be solved):
+
+- **Branches identified by their examples.** A branch is identified in the memo by a 128-bit hash of its set of examples and its depth (```key='examples'```, the default), checked against its number of examples and of examples of its majority class on a match; no bit vector is stored. Two paths reaching the same examples share the branch, which the classic search, identifying branches by the literals of their path (```key='literals'```), did not.
+- **Children created when first reached.** Expanding a branch evaluates all its splits from class counts, the bounds of each child following from its examples and majority count, but creates none of the children: a child is created only when the search goes into it. A branch with one level left is solved as soon as it is expanded, its children being leaves.
+- **One tip per iteration, and the child chosen by its gap.** From the root, each iteration follows the split of highest upper bound of each incomplete branch, and goes into the incomplete child of that split with the largest gap between its upper and lower bounds (```child_rule='gap'```, the default): the child whose value can drop the most, which settles the split soonest. The classic search went into the child of lowest lower bound (```child_rule='lowest_lower'```); ```'examples'```, ```'upper'``` and ```'lower'``` are the other rules available.
+- **A branch is complete as soon as its bounds meet:** its upper bound (the terminal action or its best split, by upper bounds) and its lower bound (the best tree found below it).
+- **Depth-first search at the memory budget.** With a memory limit and ```dfs_switch=True``` (the default), once the memory reaches ```memory_limit - switch_margin``` GB the graph stops growing, and each round solves the tips of the best partial solution tree exactly by depth-first branch and bound (```rust/src/dfs.rs```), on ```threads``` threads, each with a memo (```memo``` GB in total, cleared when full), then marks them complete and updates the graph, until the root is complete or the time limit. Without the switch, the search stops at the memory limit.
+- **The tree returned** is the best tree found (the best splits by lower bounds followed from the root), with each tip solved by the depth-first search replaced by its optimal subtree and, if the search did not complete and ```greedy=True``` (the default), each open tip by a greedy subtree (never worse than the leaf).
+
+```python
+alg = Branches(data, 'binary', max_depth=6)
+alg.solve(lambd=0.001, n=None, time_limit=60, memory_limit=18, threads=4)   # key='examples', child_rule='gap', dfs_switch=True, switch_margin=2, memo=1, greedy=True
+```
+
+The new search proves the same optima as the classic one: on the 216 settings of the categorical datasets of ```src/experiments.py``` (depths 4 to 6, lambda from 0.0005 to 0.05) that the classic search proves, it proves all of them with the same objective, with each child rule; and with a memory limit of 50 MB, which forces the switch on 70 of them, it still proves 213 within 30 seconds, without a wrong value. The experiments that led to it (the classic search expanding 2 to 3 times more branches because of its child rule, eagerly creating every child, and the example keys reducing the expansions 1.5 to 15 times) are on the branch ```benchmarking```, in ```benchmarks/hybrid```.
+
 ## Rust implementation
 
 The search of Branches (selection, expansion, backpropagation, the memo of the branches) is implemented in Rust, in ```rust/```; Python only prepares the data, reports the progress, and retrieves, evaluates and plots the Decision Tree. The Rust implementation is a port of the Python one (branch ```main```), faithful down to the floating-point operations: the values are computed with the same operations in the same order, and ties are broken in the same way. It therefore explores exactly the same search graph: on 32 experiments (all the experiments of ```src/experiments.py```, the largest ones capped in iterations), every branch of the final search graph has the same values, status, optimal attribute, children and prediction in both implementations (```benchmarks/identity.py```), and so does every Decision Tree.
@@ -192,6 +210,8 @@ Its efficiency comes from the following techniques, none of which changes the se
 On all the experiments of ```src/experiments.py``` (time limit of 5 minutes, memory limit of 18 GB), the serial Rust search returns the same Decision Trees as the Python implementation after the same number of iterations on every experiment that both complete, 25 times faster and with 6 times less memory on average, and it completes mushroom-f, which the Python implementation could not finish within 18 GB. See the [Summary](#summary) for the full comparison, which also includes the batch search; the runs of the Python implementation are in ```results/rust_comparison.csv```.
 
 ## Batch search and parallel expansion
+
+On this branch, the batch search applies to the ordinal encoding only; the search with the binary encodings is the hybrid search above.
 
 The serial search follows a single path from the root at each iteration and expands the branch it reaches (and, with the binary encodings, its sibling). The **batch search** widens this selection to the best partial solution tree: each iteration, or round, consists of three steps.
 

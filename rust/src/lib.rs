@@ -7,6 +7,7 @@ pub mod binary;
 pub mod bits;
 pub mod crew;
 pub mod data;
+pub mod dfs;
 pub mod engine;
 pub mod graph;
 pub mod heap;
