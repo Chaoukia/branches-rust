@@ -29,6 +29,9 @@ Methods:
   branches-textbook-hybrid  The textbook AO* with branches identified by a hash of their examples and depth, up to 2 GB
                      below the memory limit, then rounds of depth-first search at the tips of its best partial solution
                      tree on --threads threads (as branches-hybrid), until its root is complete or the time limit.
+  branches-hybrid-core  Hybrid Branches as implemented in rust/ on the branch hybrid-branches (its command-line runner,
+                     copied to benchmarks/output/branches-hybrid-core), default options: example keys, the gap rule,
+                     the switch to depth-first search 2 GB below the limit on --threads threads, greedy completion.
   branches-dfs       Depth-first branch and bound with Branches' bound and example keys, one thread, a memo of 1 GB.
   branches-adaptive-textbook  (--suite literati) The same textbook AO* with the adaptive discretization of
                      branches-adaptive (benchmarks/adaptive/src/textbook.rs), one thread.
@@ -117,6 +120,7 @@ METHODS = {'branches-binary': dict(data='onehot', runner='branches'),
            'branches-textbook': dict(data='onehot', runner='textbook'),
            'branches-textbook-hybrid': dict(data='onehot', runner='thybrid'),
            'branches-dfs': dict(data='onehot', runner='dfs'),
+           'branches-hybrid-core': dict(data='onehot', runner='core'),
            'branches-adaptive-textbook': dict(data='raw', runner='adaptive', discretizer='cart', search='textbook', suites=('literati',)),
            'lds-dl85': dict(data='onehot', runner='baseline'),
            'ca-dl85': dict(data='onehot', runner='baseline'),
@@ -124,6 +128,7 @@ METHODS = {'branches-binary': dict(data='onehot', runner='branches'),
            'cart': dict(data='onehot', runner='baseline', suite_data='raw')}
 ADAPTIVE = os.path.join(B, 'adaptive', 'target', 'release', 'adaptive')
 HYBRID = os.path.join(B, 'hybrid', 'target', 'release', 'hybrid')
+CORE = os.path.join(B, 'output', 'branches-hybrid-core')   # The command-line runner of rust/ on the branch hybrid-branches (copied).
 LITERATI_DATA = os.path.join(B, 'output', 'literati_data')
 STOP = os.path.join(B, 'output', 'STOP')   # While this file exists, no new run starts (the run in progress ends normally).
 if args.suite == 'literati':
@@ -219,6 +224,9 @@ def command(name, method, lambd, depth):
                 '--max_depth', str(depth), '--time_limit', str(args.time_limit)]
     if m['runner'] == 'adaptive':
         return [ADAPTIVE, data_file(name, m['data']), str(lambd), str(depth), str(args.time_limit), str(args.limit_gb), '16', '100', m['discretizer']] + ([m['search']] if 'search' in m else [])   # print_iter 100: the time limit is checked at the progress reports.
+    if m['runner'] == 'core':   # Hybrid Branches as implemented in rust/ (branch hybrid-branches), its default options.
+        return [CORE, data_file(name, m['data']), encoding(name), str(lambd), '0', str(args.time_limit), '1000000000', str(args.limit_gb), '0', str(args.threads), str(depth),
+                'examples', 'gap', '1', '2', '1', '1']
     if m['runner'] == 'thybrid':   # Textbook AO* with example keys up to 2 GB below the limit, then parallel DFS rounds at its tips.
         return [HYBRID, data_file(name, m['data']), encoding(name), str(lambd), str(depth), str(args.time_limit), str(args.limit_gb - 2), str(args.threads), '1', '0', '-1', '2', '0', '0', '0', '-inf', '1']
     if m['runner'] == 'dfs':   # Depth-first branch and bound with example keys, one thread, a memo of 1 GB.

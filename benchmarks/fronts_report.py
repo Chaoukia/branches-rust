@@ -68,7 +68,7 @@ if args.csv:
     df.astype({c: 'Int64' for c in counts}).to_csv(args.csv, index=False)
 
 # Fixed identity per method: the eight categorical slots of the reference palette in their order, a marker shape per
-# method as the secondary encoding, and a line style. Up to sixteen methods share a figure, so the variants take the hue
+# method as the secondary encoding, and a line style. Up to seventeen methods share a figure, so the variants take the hue
 # of the method they vary, with a dashed or dash-dotted line and their own marker: Branches on 1 thread (a darker step
 # of Branches' blue, drawn over its wider line), hybrid Branches (a lighter step), the textbook AO* (the hue of Branches or of
 # the adaptive discretization, dotted), GOSDT with guesses (GOSDT's hue) and
@@ -80,6 +80,7 @@ STYLE = {'branches-binary': ('#257de0', 'o', '-', 'Branches, binary splits'),
          'branches-textbook': ('#257de0', 'd', ':', 'Branches, textbook AO*'),
          'branches-textbook-hybrid': ('#0d4a96', '8', ':', 'Branches, textbook AO* + DFS (example keys)'),
          'branches-dfs': ('#6aaaf2', 'H', ':', 'Branches, DFS (example keys)'),
+         'branches-hybrid-core': ('#0d4a96', '*', '-.', 'Hybrid Branches (rust/, hybrid-branches)'),
          'literati': ('#f47230', 's', '-', 'Literati'),
          'branches-multiway': ('#00b894', '^', '-', 'Branches, multiway splits'),
          'branches-adaptive': ('#00b894', '^', '-', 'Branches, adaptive discretization'),
@@ -92,7 +93,7 @@ STYLE = {'branches-binary': ('#257de0', 'o', '-', 'Branches, binary splits'),
          'licketysplit': ('#ec4647', '<', '-', 'LicketySPLIT (heuristic)'),
          'split': ('#ec4647', '>', '--', 'SPLIT (heuristic)')}
 TEXT, TEXT2, GRID, SURFACE = '#191919', '#666666', '#e6e6e6', '#ffffff'
-ORDER = ['branches-binary', 'branches-1thread', 'branches-hybrid', 'branches-textbook', 'branches-textbook-hybrid', 'branches-dfs', 'literati', 'branches-multiway', 'branches-adaptive', 'branches-adaptive-textbook', 'streed', 'contree', 'dl85', 'dpdt', 'gosdt', 'gosdt-guess',
+ORDER = ['branches-binary', 'branches-1thread', 'branches-hybrid', 'branches-textbook', 'branches-textbook-hybrid', 'branches-dfs', 'branches-hybrid-core', 'literati', 'branches-multiway', 'branches-adaptive', 'branches-adaptive-textbook', 'streed', 'contree', 'dl85', 'dpdt', 'gosdt', 'gosdt-guess',
          'licketysplit', 'split', 'lds-dl85', 'ca-dl85', 'cart', 'blossom']
 methods = [m for m in ORDER if m in set(df.method)]
 # Drawn first, widest: the line width and marker size of each method by its position.
