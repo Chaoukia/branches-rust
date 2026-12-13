@@ -19,6 +19,19 @@ Methods:
   branches-adaptive  (--suite literati) The standalone experiment benchmarks/adaptive: the serial search of Branches
                      with Literati's adaptive discretization (16 CART thresholds per node), on the numerical features:
                      the search space of literati. Build it first: cargo build --release --manifest-path benchmarks/adaptive/Cargo.toml
+  branches-hybrid    The standalone experiment benchmarks/hybrid: the batch search of branches-binary (4 threads) up to 2
+                     GB below the memory limit, then depth-first search at the tips of its best partial solution tree,
+                     the tips solved in parallel round after round until the root is complete (exact) or the time limit.
+                     Build it first: cargo build --release --manifest-path benchmarks/hybrid/Cargo.toml
+  branches-textbook  Textbook AO* (benchmarks/hybrid/src/textbook.rs) on one-hot or 16-quantile data, one thread: children
+                     created when first reached, one tip per iteration, the child of a split with the largest gap
+                     between its bounds. Same bounds as Branches; stopped at the memory limit.
+  branches-textbook-hybrid  The textbook AO* with branches identified by a hash of their examples and depth, up to 2 GB
+                     below the memory limit, then rounds of depth-first search at the tips of its best partial solution
+                     tree on --threads threads (as branches-hybrid), until its root is complete or the time limit.
+  branches-dfs       Depth-first branch and bound with Branches' bound and example keys, one thread, a memo of 1 GB.
+  branches-adaptive-textbook  (--suite literati) The same textbook AO* with the adaptive discretization of
+                     branches-adaptive (benchmarks/adaptive/src/textbook.rs), one thread.
   branches-quantile  (--suite literati) The same search with the 16 quantiles of every feature over the examples of
                      each branch as its candidate splits (the paper's binarisation, made conditional on the branch).
 
@@ -35,6 +48,8 @@ Other baselines (benchmarks/baselines_run.py, same virtualenv; see its docstring
   gosdt-guess        (--suite literati) GOSDT with threshold guessing and reference labels from a boosted model, on the
                      numerical features.
   licketysplit       LicketySPLIT (near-optimal, SPLIT with lookahead 1), the same objective, binary data.
+  split              SPLIT (GOSDT up to a lookahead depth, greedy below, leaves refined by GOSDT), the same objective,
+                     binary data, datasets with two classes only. Install it first (benchmarks/README.md).
   lds-dl85, ca-dl85  Anytime DL8.5 (limited discrepancy search; complete anytime beam search with the Top-k rule),
                      accuracy under the depth limit only: one tree per depth, binary data.
   blossom            Blossom, accuracy under the depth limit only: one tree per depth, binary data, datasets with two
@@ -97,11 +112,18 @@ METHODS = {'branches-binary': dict(data='onehot', runner='branches'),
            'gosdt': dict(data='onehot', runner='baseline'),
            'gosdt-guess': dict(data='onehot', runner='baseline', suite_data='raw', suites=('literati',)),
            'licketysplit': dict(data='onehot', runner='baseline'),
+           'split': dict(data='onehot', runner='baseline', two_classes=True),
+           'branches-hybrid': dict(data='onehot', runner='hybrid'),
+           'branches-textbook': dict(data='onehot', runner='textbook'),
+           'branches-textbook-hybrid': dict(data='onehot', runner='thybrid'),
+           'branches-dfs': dict(data='onehot', runner='dfs'),
+           'branches-adaptive-textbook': dict(data='raw', runner='adaptive', discretizer='cart', search='textbook', suites=('literati',)),
            'lds-dl85': dict(data='onehot', runner='baseline'),
            'ca-dl85': dict(data='onehot', runner='baseline'),
            'blossom': dict(data='onehot', runner='baseline', two_classes=True),
            'cart': dict(data='onehot', runner='baseline', suite_data='raw')}
 ADAPTIVE = os.path.join(B, 'adaptive', 'target', 'release', 'adaptive')
+HYBRID = os.path.join(B, 'hybrid', 'target', 'release', 'hybrid')
 LITERATI_DATA = os.path.join(B, 'output', 'literati_data')
 STOP = os.path.join(B, 'output', 'STOP')   # While this file exists, no new run starts (the run in progress ends normally).
 if args.suite == 'literati':
@@ -119,6 +141,8 @@ if 'blossom' in args.methods and not os.path.exists(os.path.join(B, 'output', 'b
     sys.exit('Blossom is not built: benchmarks/output/blossom/bin/blossom not found (see benchmarks/README.md).')
 if any(METHODS[m]['runner'] == 'adaptive' for m in args.methods) and not os.path.exists(ADAPTIVE):
     sys.exit('The adaptive search is not built: cargo build --release --manifest-path benchmarks/adaptive/Cargo.toml')
+if any(METHODS[m]['runner'] in ('hybrid', 'textbook', 'thybrid', 'dfs') for m in args.methods) and not os.path.exists(HYBRID):
+    sys.exit('The hybrid search is not built: cargo build --release --manifest-path benchmarks/hybrid/Cargo.toml')
 
 
 def data_file(name, kind):
@@ -194,7 +218,15 @@ def command(name, method, lambd, depth):
         return [baselines_python, '-u', os.path.join(B, 'baselines_run.py'), '--method', method, '--path', data_file(name, m['data']), '--lambd', str(lambd),
                 '--max_depth', str(depth), '--time_limit', str(args.time_limit)]
     if m['runner'] == 'adaptive':
-        return [ADAPTIVE, data_file(name, m['data']), str(lambd), str(depth), str(args.time_limit), str(args.limit_gb), '16', '100', m['discretizer']]   # print_iter 100: the time limit is checked at the progress reports.
+        return [ADAPTIVE, data_file(name, m['data']), str(lambd), str(depth), str(args.time_limit), str(args.limit_gb), '16', '100', m['discretizer']] + ([m['search']] if 'search' in m else [])   # print_iter 100: the time limit is checked at the progress reports.
+    if m['runner'] == 'thybrid':   # Textbook AO* with example keys up to 2 GB below the limit, then parallel DFS rounds at its tips.
+        return [HYBRID, data_file(name, m['data']), encoding(name), str(lambd), str(depth), str(args.time_limit), str(args.limit_gb - 2), str(args.threads), '1', '0', '-1', '2', '0', '0', '0', '-inf', '1']
+    if m['runner'] == 'dfs':   # Depth-first branch and bound with example keys, one thread, a memo of 1 GB.
+        return [HYBRID, data_file(name, m['data']), encoding(name), str(lambd), str(depth), str(args.time_limit), '-1', '1', '1', '0', '-1', '0', '0', '0', '0', '-inf', '1']
+    if m['runner'] == 'textbook':   # Textbook AO* of benchmarks/hybrid: 1 thread, serial, child of largest gap; stopped at the memory limit.
+        return [HYBRID, data_file(name, m['data']), encoding(name), str(lambd), str(depth), str(args.time_limit), str(args.limit_gb), '1', '1', '0', '-1', '1', '0']
+    if m['runner'] == 'hybrid':   # Switches to depth-first search 2 GB below the memory limit; a memo of 1 GB.
+        return [HYBRID, data_file(name, m['data']), encoding(name), str(lambd), str(depth), str(args.time_limit), str(args.limit_gb - 2), str(args.threads), '1']
     if m['runner'] == 'branches':
         return ['uv', 'run', '--project', R, 'python', '-u', os.path.join(B, 'branches_run.py'), '--path', data_file(name, m['data']),
                 '--encoding', 'ordinal' if m['data'] == 'ordinal' else encoding(name),

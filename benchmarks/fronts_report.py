@@ -16,15 +16,15 @@ binary trees leaves = splits + 1. For multiway trees, the leaves are those of th
 the categories of a split whose subtrees are identical are grouped into one child), taken from the records'
 leaves_compact, or from <results>_compact.jsonl when the runs predate that field.
 
-The figures show every method that gives a front: Branches (binary splits, on 4 threads and on 1, multiway splits,
-adaptive discretization), Literati, STreeD, DPDT, GOSDT, GOSDT with guesses, LicketySPLIT and CART. DL8.5, LDS-DL8.5,
+The figures show every method that gives a front: Branches (binary splits, on 4 threads and on 1, hybrid, multiway
+splits, adaptive discretization), Literati, STreeD, DPDT, GOSDT, GOSDT with guesses, LicketySPLIT, SPLIT and CART. DL8.5, LDS-DL8.5,
 CA-DL8.5 and Blossom (one unpenalised tree per depth, far to the right of the fronts) are left out; they stay in the
 report. With Branches with multiway splits among the results (the categorical datasets), the figures are drawn twice:
 with it in <out>/with_multiway and without it in <out>/without_multiway, since its larger trees stretch the x-axis of
 the fronts; otherwise in <out>. Each folder also holds an overview of the fronts of all the datasets.
 
 A filled marker is a completed run: a proven optimum for the exact methods (Branches, Literati, STreeD, GOSDT), not
-for GOSDT with guesses (optimal over the guessed thresholds at best), LicketySPLIT, CART and DPDT (heuristics). A sweep
+for GOSDT with guesses (optimal over the guessed thresholds at best), LicketySPLIT, SPLIT, CART and DPDT (heuristics). A sweep
 of lambda reaches only the trees on the convex hull of a method's front (lambda is the slope of the supporting line),
 for every method alike.
 
@@ -68,24 +68,32 @@ if args.csv:
     df.astype({c: 'Int64' for c in counts}).to_csv(args.csv, index=False)
 
 # Fixed identity per method: the eight categorical slots of the reference palette in their order, a marker shape per
-# method as the secondary encoding, and a line style. Up to ten methods share a figure, so two variants take the hue of
-# the method they vary, with a dashed line and their own marker: Branches on 1 thread (a darker step of Branches' blue,
-# drawn over its wider line) and GOSDT with guesses (GOSDT's hue). Branches-multiway and branches-adaptive never appear
+# method as the secondary encoding, and a line style. Up to sixteen methods share a figure, so the variants take the hue
+# of the method they vary, with a dashed or dash-dotted line and their own marker: Branches on 1 thread (a darker step
+# of Branches' blue, drawn over its wider line), hybrid Branches (a lighter step), the textbook AO* (the hue of Branches or of
+# the adaptive discretization, dotted), GOSDT with guesses (GOSDT's hue) and
+# SPLIT (LicketySPLIT's). Branches-multiway and branches-adaptive never appear
 # in the same results: they share slot 3. Slots 4 and 5 are below 3:1 contrast on white: report.md is the table view.
 STYLE = {'branches-binary': ('#257de0', 'o', '-', 'Branches, binary splits'),
          'branches-1thread': ('#0d4a96', 'h', '--', 'Branches, binary splits, 1 thread'),
+         'branches-hybrid': ('#6aaaf2', 'p', '-.', 'Branches, hybrid (DFS at the memory budget)'),
+         'branches-textbook': ('#257de0', 'd', ':', 'Branches, textbook AO*'),
+         'branches-textbook-hybrid': ('#0d4a96', '8', ':', 'Branches, textbook AO* + DFS (example keys)'),
+         'branches-dfs': ('#6aaaf2', 'H', ':', 'Branches, DFS (example keys)'),
          'literati': ('#f47230', 's', '-', 'Literati'),
          'branches-multiway': ('#00b894', '^', '-', 'Branches, multiway splits'),
          'branches-adaptive': ('#00b894', '^', '-', 'Branches, adaptive discretization'),
+         'branches-adaptive-textbook': ('#00b894', 'd', ':', 'Branches, adaptive, textbook AO*'),
          'streed': ('#f2a600', 'v', '-', 'STreeD'),
          'gosdt': ('#ee7fac', 'D', '-', 'GOSDT'),
          'gosdt-guess': ('#ee7fac', '*', '--', 'GOSDT with guesses'),
          'cart': ('#008a17', 'P', '-', 'CART, pruned (heuristic)'),
          'dpdt': ('#6a4ce2', 'X', '-', 'DPDT (own penalty)'),
-         'licketysplit': ('#ec4647', '<', '-', 'LicketySPLIT (heuristic)')}
+         'licketysplit': ('#ec4647', '<', '-', 'LicketySPLIT (heuristic)'),
+         'split': ('#ec4647', '>', '--', 'SPLIT (heuristic)')}
 TEXT, TEXT2, GRID, SURFACE = '#191919', '#666666', '#e6e6e6', '#ffffff'
-ORDER = ['branches-binary', 'branches-1thread', 'literati', 'branches-multiway', 'branches-adaptive', 'streed', 'contree', 'dl85', 'dpdt', 'gosdt', 'gosdt-guess',
-         'licketysplit', 'lds-dl85', 'ca-dl85', 'cart', 'blossom']
+ORDER = ['branches-binary', 'branches-1thread', 'branches-hybrid', 'branches-textbook', 'branches-textbook-hybrid', 'branches-dfs', 'literati', 'branches-multiway', 'branches-adaptive', 'branches-adaptive-textbook', 'streed', 'contree', 'dl85', 'dpdt', 'gosdt', 'gosdt-guess',
+         'licketysplit', 'split', 'lds-dl85', 'ca-dl85', 'cart', 'blossom']
 methods = [m for m in ORDER if m in set(df.method)]
 # Drawn first, widest: the line width and marker size of each method by its position.
 WIDTH = {m: 4.5 if i == 0 else 2.0 for i, m in enumerate(methods)}

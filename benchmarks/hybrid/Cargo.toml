@@ -1,0 +1,21 @@
+[package]
+name = "hybrid"
+version = "0.1.0"
+edition = "2021"
+description = "Standalone experiment: Branches' batch search up to a memory budget, then a parallel depth-first search of the tips of its best partial tree."
+license = "MIT"
+
+[[bin]]
+name = "hybrid"
+path = "src/main.rs"
+
+[dependencies]
+# The search of Branches, used as a library (data, batch search, tree of the best partial solution); not modified.
+branches_rs = { path = "../../rust" }
+hashbrown = { version = "0.17", default-features = false, features = ["inline-more"] }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+debug = "line-tables-only"

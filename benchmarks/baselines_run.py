@@ -33,6 +33,10 @@ Other baselines, beyond those of the Literati paper:
   licketysplit  LicketySPLIT (Babbar et al., ICML 2025; package licketysplit): the polynomial-time variant of SPLIT
                 (lookahead 1), lambda_leaf = lambd per leaf, the GOSDT objective; near-optimal, not proven. No time
                 limit of its own (literati_compare.py stops it); complete when it ends.
+  split         SPLIT (Babbar et al., ICML 2025; package split of github.com/VarunBabbar/SPLIT-ICML): GOSDT optimal up
+                to a lookahead depth (SPLIT_LOOKAHEAD), greedy below it, then each leaf of the lookahead tree refined by
+                GOSDT; reg = lambd per leaf, the GOSDT objective. Near-optimal, not proven. Binary features, two classes
+                only. Complete when it ends before its time limit.
   lds-dl85      LDS-DL8.5 (Kiossou et al., ECML PKDD 2022; package pytrees-rs): DL8.5 with limited discrepancy search,
                 anytime and complete (DiscrepancyRule, budget + 1 per restart, features ranked by information gain):
                 misclassification under the depth limit only, as dl85 and as in the Literati paper. A penalty through
@@ -52,10 +56,10 @@ Usage: baselines-venv/bin/python benchmarks/baselines_run.py --method streed --p
 """
 import os, json, time, argparse, resource, warnings, subprocess, tempfile, re
 p = argparse.ArgumentParser()
-p.add_argument('--method', required=True, choices=['streed', 'contree', 'dl85', 'dpdt', 'gosdt', 'gosdt-guess', 'licketysplit', 'lds-dl85',
+p.add_argument('--method', required=True, choices=['streed', 'contree', 'dl85', 'dpdt', 'gosdt', 'gosdt-guess', 'licketysplit', 'split', 'lds-dl85',
                                                    'ca-dl85', 'blossom', 'cart'])
 p.add_argument('--path', required=True, help='Data file: numbers separated by spaces, the class (an integer) in the last column.')
-p.add_argument('--lambd', type=float, default=0.0, help='Penalty per split (per leaf for gosdt, gosdt-guess and licketysplit: the same optimum); ignored by dl85, lds-dl85, ca-dl85, dpdt and blossom.')
+p.add_argument('--lambd', type=float, default=0.0, help='Penalty per split (per leaf for gosdt, gosdt-guess, licketysplit and split: the same optimum); ignored by dl85, lds-dl85, ca-dl85, dpdt and blossom.')
 p.add_argument('--max_depth', type=int, required=True)
 p.add_argument('--time_limit', type=float, default=300)
 p.add_argument('--zetas', type=float, nargs='+', default=[0, 0.0005, 0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2],
@@ -70,6 +74,8 @@ binary = bool(np.isin(X, (0, 1)).all())
 D, lam = args.max_depth, args.lambd
 BLOSSOM = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'output', 'blossom', 'bin', 'blossom')
 LS_DEPTH_OFFSET = 0          # LicketySPLIT's depth_budget for a depth limit D: D + LS_DEPTH_OFFSET (checked on the trees).
+SPLIT_DEPTH_OFFSET = 1       # SPLIT's full_depth_budget for a depth limit D: D + 1 (checked: D alone gives trees of depth D - 1).
+SPLIT_LOOKAHEAD = 3          # SPLIT's lookahead_depth_budget, the package's default.
 
 
 def dl85_leaves(t):
@@ -173,6 +179,24 @@ elif args.method == 'licketysplit':
     paths = clf.leaf_paths()
     pred, leaves, completed = classes[clf.predict(X.astype(np.uint8))], len(paths), True
     extra['depth'] = max(map(len, paths))
+elif args.method == 'split':
+    import pandas as pd
+    from split import SPLIT
+    assert binary, 'SPLIT needs binary features.'
+    classes, yi = np.unique(y, return_inverse=True)
+    assert len(classes) == 2, 'SPLIT handles two classes only.'
+    Xd = pd.DataFrame(X.astype(int), columns=['x%d' % j for j in range(X.shape[1])])
+    clf = SPLIT(lookahead_depth_budget=SPLIT_LOOKAHEAD, reg=lam, full_depth_budget=D + SPLIT_DEPTH_OFFSET, time_limit=max(1, int(args.time_limit)),
+                binarize=False, verbose=False)
+    clf.fit(Xd, yi)
+    runtime = time.time() - start
+    tree = clf.tree if clf.tree is not None else clf.clf.trees_[0].tree   # No leaf refinement: the lookahead tree.
+
+    def depth_of(node):
+        return 0 if not hasattr(node, 'feature') else 1 + max(depth_of(node.left_child), depth_of(node.right_child))
+
+    pred, leaves, completed = classes[np.asarray(clf.predict(Xd)).astype(int)], gosdt_leaves(tree), runtime < 0.99 * args.time_limit
+    extra['depth'] = depth_of(tree)
 elif args.method in ('lds-dl85', 'ca-dl85'):
     from pytrees import DL85Classifier
     from pytrees.rules import DiscrepancyRule, TopKRule

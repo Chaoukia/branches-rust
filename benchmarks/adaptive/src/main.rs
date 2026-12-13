@@ -20,7 +20,10 @@
 //! branch, k = 1, ..., candidates - 1, without duplicates): the global quantile binarisation of the paper, made
 //! conditional on the branch. More candidates per branch than CART's, hence a larger search space and graph.
 //!
-//! Usage: adaptive <data.txt> <lambd> <max_depth> [time_limit=300] [memory_limit_gb=0] [candidates=16] [print_iter=10000] [discretizer=cart|quantile]
+//! Usage: adaptive <data.txt> <lambd> <max_depth> [time_limit=300] [memory_limit_gb=0] [candidates=16] [print_iter=10000] [discretizer=cart|quantile] [search=ao|textbook]
+//!
+//! search textbook: the textbook AO* of textbook.rs (children created when first reached, one tip per iteration, the
+//! child of largest gap between its bounds) instead of the serial search of Branches.
 //!
 //! The data file holds one example per line, numbers separated by spaces, the class (an integer) in the last column.
 //! Prints one JSON line with the result (the keys of benchmarks/branches_run.py); the progress goes to stderr.
@@ -32,6 +35,8 @@ use branches_rs::heap;
 use branches_rs::memory::footprint;
 use hashbrown::HashTable;
 use std::time::Instant;
+
+mod textbook;
 
 const NONE: u32 = u32::MAX;
 const NO_CAND: u16 = u16::MAX;
@@ -802,6 +807,16 @@ fn main() {
     let mut search = Search::new(data, if max_depth == 0 { u32::MAX } else { max_depth }, arg(6, 16.0) as usize, discretizer);
     search.lambd = lambd;
     let start = Instant::now();
+    if args.get(9).map(String::as_str) == Some("textbook") {
+        let mut t = textbook::Textbook::new(search);
+        let (objective, accuracy, splits, leaves, depth) = t.solve(start + std::time::Duration::from_secs_f64(lim.time_limit), lim.memory_limit);
+        println!(
+            "{{\"completed\": {}, \"stopped_by_memory\": {}, \"iterations\": {}, \"expansions\": {}, \"runtime\": {:.4}, \"nodes\": {}, \"objective\": {}, \"accuracy\": {}, \"splits\": {}, \"leaves\": {}, \"depth\": {}, \"max_rss_gb\": {:.3}}}",
+            t.complete(), t.stopped_by_memory, t.iterations, t.expansions, start.elapsed().as_secs_f64(), t.n_nodes(), objective, accuracy, splits, leaves, depth,
+            footprint().unwrap_or(0) as f64 / 1024f64.powi(3),
+        );
+        return;
+    }
     search.initialise();
     let result = run(&mut search, &lim, &mut |event| {
         if let Event::Progress(i) = event {
