@@ -46,17 +46,17 @@ impl Hasher for KeyHasher {
 /// Maps with keys that are 128-bit hashes.
 pub type KeyMap<V> = HashMap<u128, V, BuildHasherDefault<KeyHasher>>;
 
-/// A 128-bit hash of a set of examples (bit vector) and a depth: two independent 64-bit multiply-xorshift streams.
+/// A 128-bit hash of a set of examples (bit vector) and a depth: XXH3-128 of the words of the bit vector, as
+/// little-endian bytes (the same key on every platform), seeded with the depth.
 #[inline]
 pub fn hash_examples(s: &[u64], depth: u32) -> u128 {
-    let (mut a, mut b) = (0x9E3779B97F4A7C15u64 ^ depth as u64, 0xC2B2AE3D27D4EB4Fu64 ^ (depth as u64) << 32);
-    for &w in s {
-        a = (a ^ w).wrapping_mul(0xff51afd7ed558ccd);
-        a ^= a >> 29;
-        b = (b ^ w.rotate_left(17)).wrapping_mul(0xc4ceb9fe1a85ec53);
-        b ^= b >> 31;
-    }
-    ((a as u128) << 64) | b as u128
+    #[cfg(target_endian = "little")]
+    let bytes: &[u8] = unsafe { std::slice::from_raw_parts(s.as_ptr() as *const u8, std::mem::size_of_val(s)) };
+    #[cfg(not(target_endian = "little"))]
+    let owned: Vec<u8> = s.iter().flat_map(|w| w.to_le_bytes()).collect();
+    #[cfg(not(target_endian = "little"))]
+    let bytes: &[u8] = &owned;
+    xxhash_rust::xxh3::xxh3_128_with_seed(bytes, depth as u64)
 }
 
 /// What the depth-first searches of a solve share.

@@ -20,6 +20,7 @@ python = ["dep:pyo3"]
 [dependencies]
 hashbrown = { version = "0.17", default-features = false, features = ["inline-more"] }
 pyo3 = { version = "0.30", optional = true, features = ["extension-module"] }
+xxhash-rust = { version = "0.8.21", features = ["xxh3"] }
 
 [profile.release]
 opt-level = 3
