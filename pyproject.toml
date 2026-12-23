@@ -4,16 +4,25 @@ build-backend = "maturin"
 
 [project]
 name = "branches-tree"
-version = "0.1.0"
+version = "1.0.0"
 description = "Branches: optimal sparse decision trees with AO*, the search in Rust."
 readme = "README.md"
+authors = [{ name = "Ayman Chaouki", email = "chaoukiayman2@gmail.com" }]
 license = "MIT"
 license-files = ["LICENSE"]
 # The default interpreter is pinned to 3.14 in .python-version; 3.12 (the version used in the paper) remains supported.
 requires-python = ">=3.12"
 keywords = ["decision trees", "optimal decision trees", "interpretable machine learning", "AO*"]
 classifiers = [
+    "Intended Audience :: Science/Research",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Programming Language :: Rust",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
@@ -21,6 +30,10 @@ dependencies = [
     "numpy>=1.26",
     "scikit-learn>=1.6",
 ]
+
+[project.urls]
+Repository = "https://github.com/Chaoukia/branches-rust"
+Paper = "https://arxiv.org/abs/2406.02175"
 
 [project.optional-dependencies]
 # Plotting the Decision Trees (Branches.plot_tree, BranchesClassifier.plot_tree).

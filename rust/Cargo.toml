@@ -1,6 +1,6 @@
 [package]
 name = "branches_rs"
-version = "0.1.0"
+version = "1.0.0"
 edition = "2021"
 description = "Branches: Efficiently Seeking Optimal Sparse Decision Trees with AO*, the search in Rust."
 license = "MIT"
