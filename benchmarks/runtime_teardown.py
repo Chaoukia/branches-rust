@@ -4,7 +4,7 @@ from time import perf_counter
 p = argparse.ArgumentParser(); p.add_argument('--src', required=True); p.add_argument('--mode', default='none'); p.add_argument('spec')
 args = p.parse_args()
 args.src = os.path.abspath(args.src)   # Before changing directory.
-sys.path.insert(0, os.path.abspath(args.src)); os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'src'))
+sys.path.insert(0, os.path.abspath(args.src)); os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'examples'))
 import numpy as np
 from branches import Branches
 from experiments import arguments

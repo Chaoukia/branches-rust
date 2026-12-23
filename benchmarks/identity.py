@@ -22,7 +22,7 @@ p.add_argument('--threads', type=int, default=0, help='Threads of the batch sear
 p.add_argument('specs', nargs='+')
 args = p.parse_args()
 args.src = os.path.abspath(args.src)   # Before changing directory.
-sys.path.insert(0, os.path.abspath(args.src)); os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'src'))
+sys.path.insert(0, os.path.abspath(args.src)); os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'examples'))
 import numpy as np
 from branches import Branches
 from experiments import arguments

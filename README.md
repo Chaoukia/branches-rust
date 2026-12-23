@@ -4,13 +4,18 @@ Source code for the Algorithm Branches described in [Branches: Efficiently Seeki
 
 ## Installation
 
-The search of Branches is implemented in Rust (in ```rust/```), and exposed to Python as the extension module ```branches_rs```; the Python code (```src/```) prepares the data, runs the search and retrieves, evaluates and plots the Decision Tree. Building the extension requires a Rust toolchain (Rust 1.80 or later), installed for example with [rustup](https://rustup.rs) or with Homebrew on macOS (```brew install rust```).
+Branches is the Python package ```branches-tree``` (imported as ```branches```). Its search is implemented in Rust (in ```rust/```) and built into the package as the extension module ```branches._core```; the Python code (```python/branches/```) prepares the data, runs the search and retrieves, evaluates and plots the Decision Tree. Building it requires a Rust toolchain (Rust 1.80 or later), installed for example with [rustup](https://rustup.rs) or with Homebrew on macOS (```brew install rust```).
 
-Dependencies are managed with [uv](https://docs.astral.sh/uv/) and declared in ```pyproject.toml```. The environment runs Python 3.14 (pinned in ```.python-version```); Python 3.12 or later is supported. After [installing uv](https://docs.astral.sh/uv/getting-started/installation/), run the following from the root of the repository:
+To install the package from the repository in any Python 3.12+ environment:
+```
+pip install .            # or: pip install ".[plot]" to plot trees (nltk, svgling)
+```
+
+To work on the repository, dependencies are managed with [uv](https://docs.astral.sh/uv/) and declared in ```pyproject.toml```. The environment runs Python 3.14 (pinned in ```.python-version```); Python 3.12 or later is supported. After [installing uv](https://docs.astral.sh/uv/getting-started/installation/), run the following from the root of the repository:
 ```
 uv sync
 ```
-This command installs Python 3.14 if it is missing, creates a virtual environment in ```.venv```, installs the exact package versions locked in ```uv.lock```, and compiles the Rust extension (with [maturin](https://www.maturin.rs), in release mode). Jupyter, needed for the tutorial notebook, is installed too; use ```uv sync --no-dev``` to skip it. After a change of the Rust sources, ```uv sync``` recompiles the extension.
+This command installs Python 3.14 if it is missing, creates a virtual environment in ```.venv```, installs the exact package versions locked in ```uv.lock```, and builds and installs the package with its Rust extension (with [maturin](https://www.maturin.rs), in release mode). The development tools (Jupyter for the tutorial notebook, pytest, pandas, and nltk and svgling for plotting) are installed too; use ```uv sync --no-dev``` to skip them. After a change of the Rust sources, ```uv sync``` rebuilds the extension. The tests run with ```uv run pytest```.
 
 Commands are then run inside this environment by prefixing them with ```uv run```, as in the examples below. Alternatively, activate the environment once with ```source .venv/bin/activate``` and use ```python``` directly.
 
@@ -27,7 +32,12 @@ To add or upgrade a dependency, use ```uv add <package>``` or ```uv lock --upgra
     │   ├── rust_comparison.csv      # Comparison of the Python and Rust implementations.
     │   ├── batch_comparison.csv     # Comparison of the serial and batch searches.
     │   └── summary_comparison.csv   # Summary: Python implementation, serial and parallel Rust searches.
-    ├── rust                         # The search of Branches, in Rust (Python extension module branches_rs).
+    ├── python/branches              # The Python package (branches-tree).
+    │   ├── __init__.py              # BranchesClassifier, QuantileBinarizer, Branches.
+    │   ├── estimator.py             # BranchesClassifier (scikit-learn interface) and QuantileBinarizer.
+    │   ├── _search.py               # Branches, the low-level interface: runs the search, retrieves, evaluates and plots the Decision Tree.
+    │   └── _memory.py               # Memory used by the process and swap used, for progress reports.
+    ├── rust                         # The search of Branches, in Rust (the extension module branches._core).
     │   ├── src
     │   │   ├── ordinal.rs           # Search for classification problems with ordinally encoded data.
     │   │   ├── binary.rs            # Search for classification problems with binary data (binary and multiclass).
@@ -39,18 +49,17 @@ To add or upgrade a dependency, use ```uv add <package>``` or ```uv lock --upgra
     │   │   ├── engine.rs            # Main loop of the search, retrieval of the Decision Tree.
     │   │   ├── crew.rs              # Worker threads of the batch search.
     │   │   ├── memory.rs            # Memory used by the process, for the memory limit.
-    │   │   ├── python.rs            # The Python module branches_rs.
+    │   │   ├── dfs.rs               # Depth-first search of the hybrid search, greedy completion.
+    │   │   ├── python.rs            # The extension module branches._core.
     │   │   └── bin/branches.rs      # Command-line runner, without Python (benchmarking, profiling).
-    │   ├── Cargo.toml               # Rust package.
-    │   └── pyproject.toml           # Python package of the extension (built with maturin).
-    ├── src                          # Python source files.
-    │   ├── branches.py              # The Branches algorithm: runs the search, retrieves, evaluates and plots the Decision Tree.
-    │   ├── memory_usage.py          # Memory used by the process and swap used, for progress reports.
-    │   ├── experiments.py           # Source file for running the main experiments.
-    │   ├── train.py                 # Source file for training Branches.
-    │   └── tutorial.ipynb           # Tutorial .ipynb notebook.
+    │   └── Cargo.toml               # Rust package.
+    ├── examples                     # Scripts and notebook using the package.
+    │   ├── experiments.py           # Runs the main experiments.
+    │   ├── train.py                 # Trains Branches from the command line.
+    │   └── tutorial.ipynb           # Tutorial notebook (low-level interface).
+    ├── tests                        # Tests of the package (pytest).
     ├── trees                        # SVG files of optimal sparse decision trees.
-    ├── pyproject.toml               # Project metadata and dependencies.
+    ├── pyproject.toml               # The package: metadata, dependencies, build with maturin.
     ├── uv.lock                      # Locked dependency versions (generated by uv).
     ├── .python-version              # Python version used by uv.
     ├── LICENSE
@@ -58,11 +67,30 @@ To add or upgrade a dependency, use ```uv add <package>``` or ```uv lock --upgra
 
 ## Example of usage
 
-The [MONK's Problems](https://archive.ics.uci.edu/dataset/70/monk+s+problems) are standard datasets for benchmarking Optimal Decision Trees algorithms. We use the first of these problems to illustrate how to use Branches.
+### With scikit-learn
 
-The source files are not installed as a package, so the code below must be run from the ```src``` directory, where ```branches.py``` lives. The easiest way is a Jupyter notebook started with ```uv run jupyter lab``` from the root of the repository, and created inside ```src```.
+```BranchesClassifier``` follows the scikit-learn interface (```fit```, ```predict```, ```score```, and it works with ```GridSearchCV```, pipelines and ```clone```). It encodes the features for the search: binary features are used as they are, categorical features (non-numeric, or integers with at most ```max_categories``` values, or those given by ```categorical_features```) are one-hot encoded for the hybrid search with binary splits (```categorical='ordinal'``` keeps them as categories for multiway splits), and numerical features are binarized with their quantiles (```QuantileBinarizer```, 16 per feature), with a warning: Branches does not handle numerical features natively yet.
 
 ```python
+import numpy as np
+from branches import BranchesClassifier
+
+data = np.genfromtxt('data/preprocessed/monk1-o.txt', delimiter=' ', dtype=int)
+X, y = data[:, :-1], data[:, -1]
+clf = BranchesClassifier(lambd=0.01, max_depth=None, time_limit=300).fit(X, y)
+print(clf.proven_optimal_, clf.objective_, clf.n_splits_, clf.score(X, y))   # True 0.94 6 1.0
+print(clf.export_text())
+```
+
+After fitting, ```status_``` says how the search ended (```'complete'``` when the tree is proven optimal, ```'timeout'``` or ```'memory'``` otherwise), and ```encoded_features_``` describes the features given to the search, as numbered in the tree.
+
+### Low-level interface
+
+The [MONK's Problems](https://archive.ics.uci.edu/dataset/70/monk+s+problems) are standard datasets for benchmarking Optimal Decision Trees algorithms. We use the first of these problems to illustrate the low-level interface ```Branches```, which takes integer data whose last column is the class, with its encoding. The code below reads the data from ```../data```: run it from ```examples/```, for example in a notebook started with ```uv run jupyter lab```.
+
+```python
+import numpy as np
+import svgling
 from branches import *
 from sklearn.preprocessing import OneHotEncoder, OrdinalEncoder, LabelEncoder
 
@@ -130,25 +158,25 @@ alg.solve(lambd=0.01, n=None, print_iter=10000, time_limit=300, memory_limit=16)
 
 The search can be interrupted with Ctrl-C (or the stop button of Jupyter); it can also be continued by calling ```solve``` again, for example after a time out.
 
-The tutorial notebook ```src/tutorial.ipynb``` contains more examples on how to use Branches, especially with its micro-optimisation techniques that allow for significant computational gains. Open it with:
+The tutorial notebook ```examples/tutorial.ipynb``` contains more examples on how to use Branches, especially with its micro-optimisation techniques that allow for significant computational gains. Open it with:
 ```
-uv run jupyter lab src/tutorial.ipynb
+uv run jupyter lab examples/tutorial.ipynb
 ```
 
 ## Training from the command line
 
-The file ```src/train.py``` allows training (fitting) Branches on data from the command line as per the example below.
+The file ```examples/train.py``` allows training (fitting) Branches on data from the command line as per the example below.
 
 ```
-cd src
+cd examples
 uv run python train.py --path ../data/preprocessed/monk1.txt --lambd 0.01 --encoding binary --path_tree ../trees/monk1-tree.svg
 ```
 
-The script prints a summary that includes the objective, accuracy, number of splits and depth of the retrieved solution, along with the number of iterations and the runtime of Branches to terminate. The script also saves an SVG file of the solution in ```trees/monk1-tree.svg``` . The arguments are documented in ```src/train.py```.
+The script prints a summary that includes the objective, accuracy, number of splits and depth of the retrieved solution, along with the number of iterations and the runtime of Branches to terminate. The script also saves an SVG file of the solution in ```trees/monk1-tree.svg``` . The arguments are documented in ```examples/train.py```.
 
 ### Important note:
 
-Script ```src/train.py``` expects data that has been preprocessed in a specific manner:
+Script ```examples/train.py``` expects data that has been preprocessed in a specific manner:
 - The data is a .txt file.
 - The last column must be the predicted variable.
 - The data has been encoded and includes integers only.
@@ -168,7 +196,7 @@ uv run python preprocessing.py
 To run the main experiments, use:
 
 ```
-cd src
+cd examples
 uv run python experiments.py
 ```
 
@@ -190,11 +218,11 @@ alg = Branches(data, 'binary', max_depth=6)
 alg.solve(lambd=0.001, n=None, time_limit=60, memory_limit=18, threads=4)   # key='examples', child_rule='gap', dfs_switch=True, switch_margin=2, memo=1, greedy=True
 ```
 
-The new search proves the same optima as the classic one: on the 216 settings of the categorical datasets of ```src/experiments.py``` (depths 4 to 6, lambda from 0.0005 to 0.05) that the classic search proves, it proves all of them with the same objective, with each child rule; and with a memory limit of 50 MB, which forces the switch on 70 of them, it still proves 213 within 30 seconds, without a wrong value. The experiments that led to it (the classic search expanding 2 to 3 times more branches because of its child rule, eagerly creating every child, and the example keys reducing the expansions 1.5 to 15 times) are on the branch ```benchmarking```, in ```benchmarks/hybrid```.
+The new search proves the same optima as the classic one: on the 216 settings of the categorical datasets of ```examples/experiments.py``` (depths 4 to 6, lambda from 0.0005 to 0.05) that the classic search proves, it proves all of them with the same objective, with each child rule; and with a memory limit of 50 MB, which forces the switch on 70 of them, it still proves 213 within 30 seconds, without a wrong value. The experiments that led to it (the classic search expanding 2 to 3 times more branches because of its child rule, eagerly creating every child, and the example keys reducing the expansions 1.5 to 15 times) are on the branch ```benchmarking```, in ```benchmarks/hybrid```.
 
 ## Rust implementation
 
-The search of Branches (selection, expansion, backpropagation, the memo of the branches) is implemented in Rust, in ```rust/```; Python only prepares the data, reports the progress, and retrieves, evaluates and plots the Decision Tree. The Rust implementation is a port of the Python one (branch ```main```), faithful down to the floating-point operations: the values are computed with the same operations in the same order, and ties are broken in the same way. It therefore explores exactly the same search graph: on 32 experiments (all the experiments of ```src/experiments.py```, the largest ones capped in iterations), every branch of the final search graph has the same values, status, optimal attribute, children and prediction in both implementations (```benchmarks/identity.py```), and so does every Decision Tree.
+The search of Branches (selection, expansion, backpropagation, the memo of the branches) is implemented in Rust, in ```rust/```; Python only prepares the data, reports the progress, and retrieves, evaluates and plots the Decision Tree. The Rust implementation is a port of the Python one (branch ```main```), faithful down to the floating-point operations: the values are computed with the same operations in the same order, and ties are broken in the same way. It therefore explores exactly the same search graph: on 32 experiments (all the experiments of ```examples/experiments.py```, the largest ones capped in iterations), every branch of the final search graph has the same values, status, optimal attribute, children and prediction in both implementations (```benchmarks/identity.py```), and so does every Decision Tree.
 
 Its efficiency comes from the following techniques, none of which changes the search:
 
@@ -207,7 +235,7 @@ Its efficiency comes from the following techniques, none of which changes the se
 
 ### Comparison with the Python implementation
 
-On all the experiments of ```src/experiments.py``` (time limit of 5 minutes, memory limit of 18 GB), the serial Rust search returns the same Decision Trees as the Python implementation after the same number of iterations on every experiment that both complete, 25 times faster and with 6 times less memory on average, and it completes mushroom-f, which the Python implementation could not finish within 18 GB. See the [Summary](#summary) for the full comparison, which also includes the batch search; the runs of the Python implementation are in ```results/rust_comparison.csv```.
+On all the experiments of ```examples/experiments.py``` (time limit of 5 minutes, memory limit of 18 GB), the serial Rust search returns the same Decision Trees as the Python implementation after the same number of iterations on every experiment that both complete, 25 times faster and with 6 times less memory on average, and it completes mushroom-f, which the Python implementation could not finish within 18 GB. See the [Summary](#summary) for the full comparison, which also includes the batch search; the runs of the Python implementation are in ```results/rust_comparison.csv```.
 
 ## Batch search and parallel expansion
 
@@ -229,7 +257,7 @@ The threads are a small crew of workers spinning between rounds (```rust/src/cre
 
 ### Comparison with the serial search
 
-The serial search (```batch=0```) and the batch search with ```batch``` = 4, 16 and -1 (all the tips), on 4 threads, were run on all the experiments of ```src/experiments.py``` with a time limit of 5 minutes, a memory limit of 18 GB and no limit on the number of iterations, with the command-line runner of ```rust/``` (no Python interpreter in the measured process; Apple M4 Pro, 24 GB of RAM). The peak memory is the peak physical footprint of the process. The results are in ```results/batch_comparison.csv```; they can be reproduced with ```benchmarks/batch_sweep.py``` and ```benchmarks/batch_compare.py``` (see ```benchmarks/README.md```). A dagger (†) marks a run stopped by the memory limit; objectives better than those of the serial search are in bold.
+The serial search (```batch=0```) and the batch search with ```batch``` = 4, 16 and -1 (all the tips), on 4 threads, were run on all the experiments of ```examples/experiments.py``` with a time limit of 5 minutes, a memory limit of 18 GB and no limit on the number of iterations, with the command-line runner of ```rust/``` (no Python interpreter in the measured process; Apple M4 Pro, 24 GB of RAM). The peak memory is the peak physical footprint of the process. The results are in ```results/batch_comparison.csv```; they can be reproduced with ```benchmarks/batch_sweep.py``` and ```benchmarks/batch_compare.py``` (see ```benchmarks/README.md```). A dagger (†) marks a run stopped by the memory limit; objectives better than those of the serial search are in bold.
 
 - **Validity.** On the 29 experiments that all strategies complete, every strategy returns the same objective as the serial search. The parallel batch search was also checked to explore exactly the same search graph whatever the number of threads.
 - **Runtime.** The batch search is 2.3 times faster than the serial search (geometric mean over the 12 experiments of more than 0.05 s, from 0.94 to 8.7 times): 8.7 times on tictactoe (3.2 s to 0.37 s), 4.4 times on nursery, 3.3 times on careval, 2.3 times on balance. Most of the gain comes from batching itself, which reduces the expansions (by a third on average, by three quarters on tictactoe): the batch search on a single thread is already 1.55 times faster than the serial search, and the threads add 1.3 to 1.8 times. Their gain is limited by the narrow best partial solution trees (about 4 tips per round on average) and by the serial part of each round (selection, backpropagation and the application of the plans).
@@ -275,7 +303,7 @@ The serial search (```batch=0```) and the batch search with ```batch``` = 4, 16 
 
 ## Summary
 
-The table below compares, on all the experiments of ```src/experiments.py```, the Python implementation (branch ```main```), the serial Rust search (```batch=0```, the default) and the parallel Rust batch search with all the tips of the best partial solution tree (```batch=-1```, 4 threads). All three were run with ```benchmarks/compare_full.py```, each experiment in its own Python process, with a time limit of 5 minutes, a memory limit of 18 GB and no limit on the number of iterations (Apple M4 Pro, 24 GB of RAM); the peak memory is the physical footprint of the process, including about 0.18 GB for the Python interpreter and the imported packages. The results are in ```results/summary_comparison.csv```, and the table is produced by ```benchmarks/summary_table.py```. A dagger (†) marks a run stopped by the memory limit: its runtime is the time until it was stopped, which depends on how much the system compresses memory near the limit and varies from run to run, and its objective is that of the best Decision Tree found by then. Objectives better than those of the Python implementation are in bold.
+The table below compares, on all the experiments of ```examples/experiments.py```, the Python implementation (branch ```main```), the serial Rust search (```batch=0```, the default) and the parallel Rust batch search with all the tips of the best partial solution tree (```batch=-1```, 4 threads). All three were run with ```benchmarks/compare_full.py```, each experiment in its own Python process, with a time limit of 5 minutes, a memory limit of 18 GB and no limit on the number of iterations (Apple M4 Pro, 24 GB of RAM); the peak memory is the physical footprint of the process, including about 0.18 GB for the Python interpreter and the imported packages. The results are in ```results/summary_comparison.csv```, and the table is produced by ```benchmarks/summary_table.py```. A dagger (†) marks a run stopped by the memory limit: its runtime is the time until it was stopped, which depends on how much the system compresses memory near the limit and varies from run to run, and its objective is that of the best Decision Tree found by then. Objectives better than those of the Python implementation are in bold.
 
 - **Same solutions.** The 28 experiments that all three implementations complete have the same objective in all three; the serial Rust search explores exactly the same search graph as the Python implementation.
 - **Runtime.** The serial Rust search is 25 times faster than the Python implementation (geometric mean over the 17 experiments of more than 0.05 s with Python, from 12 to 60 times), and the parallel batch search 44 times faster (from 18 to 131 times): for instance 47.4 s, 3.2 s and 0.36 s on tictactoe, 75.9 s, 5.4 s and 2.6 s on balance.

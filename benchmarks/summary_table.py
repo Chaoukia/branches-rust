@@ -1,5 +1,5 @@
 """
-Summary of the implementations on the full experiments of src/experiments.py: the Python implementation (branch main),
+Summary of the implementations on the full experiments of examples/experiments.py: the Python implementation (branch main),
 the serial Rust search and the parallel batch search (all the tips, 4 threads), all measured with
 benchmarks/compare_full.py (one Python process per run, 300 s time limit, 18 GB memory limit, no iteration limit).
 

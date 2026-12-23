@@ -3,7 +3,7 @@ import sys, os, io, json, resource, argparse, contextlib
 p = argparse.ArgumentParser(); p.add_argument('--src', required=True); p.add_argument('--mode', default=None); p.add_argument('spec')
 args = p.parse_args()
 args.src = os.path.abspath(args.src)   # Before changing directory.
-SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'src')
+SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'examples')
 sys.path.insert(0, SRC); sys.path.insert(0, os.path.abspath(args.src)); os.chdir(SRC)   # args.src first: its modules shadow src's.
 import numpy as np
 from branches import Branches
