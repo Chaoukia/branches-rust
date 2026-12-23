@@ -11,7 +11,8 @@ The search is implemented in Rust (the extension module branches._core).
 from importlib.metadata import PackageNotFoundError, version
 
 from ._search import Branches, retrieve_depth, summary
-from .estimator import BranchesClassifier, QuantileBinarizer
+from ._classifier import BranchesClassifier
+from ._preprocessing import QuantileBinarizer
 
 try:
     __version__ = version('branches-tree')

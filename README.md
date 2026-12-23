@@ -34,7 +34,8 @@ To add or upgrade a dependency, use ```uv add <package>``` or ```uv lock --upgra
     │   └── summary_comparison.csv   # Summary: Python implementation, serial and parallel Rust searches.
     ├── python/branches              # The Python package (branches-tree).
     │   ├── __init__.py              # BranchesClassifier, QuantileBinarizer, Branches.
-    │   ├── estimator.py             # BranchesClassifier (scikit-learn interface) and QuantileBinarizer.
+    │   ├── _classifier.py           # BranchesClassifier, the scikit-learn interface.
+    │   ├── _preprocessing.py        # QuantileBinarizer, the binarization of numerical features.
     │   ├── _search.py               # Branches, the low-level interface: runs the search, retrieves, evaluates and plots the Decision Tree.
     │   └── _memory.py               # Memory used by the process and swap used, for progress reports.
     ├── rust                         # The search of Branches, in Rust (the extension module branches._core).
