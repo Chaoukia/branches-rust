@@ -298,51 +298,72 @@ class BranchesClassifier(ClassifierMixin, BaseEstimator):
         X = validate_data(self, X, dtype=None, reset=False)
         return self.classes_[self._predict_codes(self._encode(X))]
 
-    def plot_tree(self, show_classes=True):
+    def _conditions(self, f, names, ascii):
+        """The labels of the edges of a split on encoded feature f, in the order of the children: one per category for a
+        multiway split; for a binary split, the left child (the test is false) then the right one (it is true)."""
+        j = self._source_[f]
+        name, kind, values = names[j], self._kinds_[j], self._values_[j]
+        ne, le = ('!=', '<=') if ascii else ('≠', '≤')
+        if self.encoding_ == 'ordinal' and kind == 'categorical':
+            return ['%s = %s' % (name, _fmt(v)) for v in values]
+        if kind == 'binary':
+            v = _fmt(values[-1])
+            return ['%s %s %s' % (name, ne, v), '%s = %s' % (name, v)]
+        v = _fmt(values[f - self._source_.index(j)])   # Position of f among the encoded features of feature j.
+        if kind == 'numerical':
+            return ['%s %s %s' % (name, le, v), '%s > %s' % (name, v)]
+        return ['%s %s %s' % (name, ne, v), '%s = %s' % (name, v)]   # A category of a one-hot encoded feature.
+
+    def _names(self, feature_names):
+        if feature_names is None:
+            return self._feature_names()
+        if len(feature_names) != self.n_features_in_:
+            raise ValueError('feature_names must have one name per feature (%d).' % self.n_features_in_)
+        return [str(n) for n in feature_names]
+
+    def plot_tree(self, show_classes=True, feature_names=None):
         """
         The tree as an nltk Tree (needs the optional dependencies nltk and svgling: pip install branches-tree[plot]),
         displayed by Jupyter or drawn with svgling.draw_tree(tree). Each edge is labelled with its condition on the
         original features (e.g. 'safety = high' and 'safety ≠ high', 'x0 > 0.5' and 'x0 ≤ 0.5'), each leaf with its
-        class if show_classes.
+        class if show_classes. feature_names replaces the names of the features (one per feature).
         """
         check_is_fitted(self)
         from ._search import _plotting
         Tree, _ = _plotting()
+        names = self._names(feature_names)
 
         def subtree(i):
             f = self.tree_feature_[i]
             if f < 0:
                 return ['y = %s' % self.classes_[self.tree_value_[i]]] if show_classes else []
-            name, j = self.encoded_features_[f], self._source_[f]
             children = [c for c in self.tree_children_[i] if c >= 0]
-            if self.encoding_ == 'ordinal' and self._kinds_[j] == 'categorical':
-                labels = ['%s = %s' % (name, _fmt(v)) for v in self._values_[j]]
-            else:   # Binary split: the left child (False) first, as the search orders them.
-                labels = [name.replace(' == ', ' ≠ ').replace(' > ', ' ≤ '), name.replace(' == ', ' = ')]
-            return [Tree(label, subtree(c)) for label, c in zip(labels, children)]
+            return [Tree(label, subtree(c)) for label, c in zip(self._conditions(f, names, ascii=False), children)]
 
         return Tree('', subtree(0))
 
-    def export_text(self):
-        """The tree as text, one line per node, with the encoded features."""
+    def export_text(self, feature_names=None):
+        """
+        The tree as text, following scikit-learn's convention for printing decision trees (that of its function
+        sklearn.tree.export_text): depth first, one line per edge with its condition on the original features
+        ('|--- x0 <= 0.5', '|--- safety = high'), the subtree below it, and one line per leaf with its class
+        ('|--- class: 1'). A binary split lists its left child (the test is false) first, as scikit-learn does; a
+        multiway split has one edge per category. feature_names replaces the names of the features (one per feature).
+        """
         check_is_fitted(self)
+        names = self._names(feature_names)
         lines = []
 
-        def visit(i, indent, label):
-            prefix = '|   ' * indent + label
+        def visit(i, depth):
+            indent = '|   ' * depth + '|--- '
             f = self.tree_feature_[i]
             if f < 0:
-                lines.append('%sclass: %s' % (prefix, self.classes_[self.tree_value_[i]]))
+                lines.append('%sclass: %s' % (indent, self.classes_[self.tree_value_[i]]))
                 return
-            name, j = self.encoded_features_[f], self._source_[f]
             children = [c for c in self.tree_children_[i] if c >= 0]
-            lines.append(prefix + name)
-            if self.encoding_ == 'ordinal' and self._kinds_[j] == 'categorical':
-                for v, c in zip(self._values_[j], children):   # Multiway split: one child per category.
-                    visit(c, indent + 1, '= %s: ' % _fmt(v))
-            else:
-                visit(children[1], indent + 1, 'True: ')
-                visit(children[0], indent + 1, 'False: ')
+            for label, c in zip(self._conditions(f, names, ascii=True), children):
+                lines.append(indent + label)
+                visit(c, depth + 1)
 
-        visit(0, 0, '')
+        visit(0, 0)
         return '\n'.join(lines)
