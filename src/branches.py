@@ -266,7 +266,8 @@ class Branches:
         self.lattice = Lattice(self.search, encoding, categories, n_attributes)
         self.dict_branches = SearchGraphSize(self.search)
 
-    def solve(self, lambd, n=1000, print_iter=100, time_limit=600, memory_limit=None, batch=0, threads=0):
+    def solve(self, lambd, n=1000, print_iter=100, time_limit=600, memory_limit=None, batch=0, threads=0, key='examples', child_rule='gap',
+              dfs_switch=True, switch_margin=2, memo=1, greedy=True):
         """
         Description
         -----------------------
@@ -280,13 +281,26 @@ class Branches:
         print_iter   : Int, number of iterations between two prints. Each print reports the memory used by the process
                        and the swap used by the system (see module memory_usage).
         time_limit   : Int, Time limit in number of seconds, checked at each print.
-        memory_limit : Float or None, the search stops, as at the time limit, once the memory used by the process
-                       exceeds this number of GB (checked every 100 iterations).
-        batch        : Int, 0 for the serial search; k >= 1 for the batch search, whose iterations (rounds) select up to
-                       k leaves of the best partial solution tree, expand them in parallel, and backpropagate level by
-                       level (with k = 1, it is the serial search); -1 for all the tips of the best partial solution tree.
-        threads      : Int, number of threads expanding the tips of a round in the batch search, 0 for as many as cores.
-                       The search does not depend on it.
+        memory_limit : Float or None, a number of GB. Binary splits: with dfs_switch, the search switches to depth-first
+                       search once the memory of the process reaches memory_limit - switch_margin; without it, it stops
+                       there, as at the time limit. Multiway splits: the search stops once the memory exceeds it.
+        batch        : Int, multiway splits only: 0 for the serial search; k >= 1 for the batch search, whose iterations
+                       (rounds) select up to k leaves of the best partial solution tree, expand them in parallel, and
+                       backpropagate level by level; -1 for all the tips of the best partial solution tree.
+        threads      : Int, 0 for as many as cores. Binary splits: the threads of the depth-first search after the switch.
+                       Multiway splits: the threads of the batch search.
+        key          : String, binary splits: how a branch is identified, 'examples' (a hash of its examples and depth:
+                       paths reaching the same examples share the branch) or 'literals' (a hash of its path).
+        child_rule   : String, binary splits: the child of the selected split the search goes into, 'gap' (the largest
+                       gap between its bounds), 'examples' (the most examples), 'upper' (the largest upper bound),
+                       'lower' (the largest lower bound) or 'lowest_lower' (the rule of the classic search).
+        dfs_switch   : Bool, binary splits: switch to depth-first search at the tips of the best partial solution tree
+                       when the memory reaches memory_limit - switch_margin, until the search completes or the time
+                       limit (requires a memory limit).
+        switch_margin: Float, binary splits: in GB, see dfs_switch.
+        memo         : Float, binary splits: total size in GB of the memos of the depth-first search.
+        greedy       : Bool, binary splits: if the search ends without proving optimality, complete each open tip of the
+                       tree returned with a greedy subtree (never worse than the leaf).
 
         Returns
         -----------------------
@@ -300,7 +314,8 @@ class Branches:
         if n is None:
             n = np.inf
         try:
-            i, status = self.search.solve(float(lambd), int(min(n, 2**63 - 1)), int(print_iter), float(time_limit), memory_limit, progress, int(batch), int(threads))
+            i, status = self.search.solve(float(lambd), int(min(n, 2**63 - 1)), int(print_iter), float(time_limit), memory_limit, progress, int(batch), int(threads),
+                                          key, child_rule, bool(dfs_switch), int(switch_margin * 1024**3), int(memo * 1024**3), bool(greedy))
         finally:
             self.lattice._tree = None   # The search graph changed: retrieve the Decision Tree again.
 

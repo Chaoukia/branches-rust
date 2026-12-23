@@ -5,6 +5,10 @@ batch search over the serial search: serial expansions / parallel expansion step
 assumed to take the same time; selection, backpropagation and synchronisation ignored).
 
 Usage: uv run python benchmarks/batch_report.py benchmarks/output/batch_sweep.jsonl [--min_expansions 10000]
+
+Measures the classic search of Branches (branch classic-branches): on this branch the search with the binary
+encodings is hybrid Branches (README, "Hybrid search"), which has no batch search (batch applies to the ordinal
+encoding only); the results in the README and in results/ were obtained with the classic search.
 """
 import sys, json, math, argparse
 import pandas as pd

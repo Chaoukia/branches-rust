@@ -1,7 +1,7 @@
 //! The Python module `branches_rs`: the class `Search`, used by src/branches.py.
 
 use crate::data::{Data, Encoding};
-use crate::engine::{build, Engine, Event, Limits};
+use crate::engine::{build, BinaryOptions, ChildRule, Engine, Event, Key, Limits};
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
@@ -38,7 +38,10 @@ impl Search {
 
     /// Runs the search. progress(i) is called every print_iter iterations, before the time limit is checked.
     /// Returns (i, status) with status in {'complete', 'incomplete', 'timeout', 'memory', 'interrupted'}.
-    #[pyo3(signature = (lambd, n, print_iter, time_limit, memory_limit=None, progress=None, batch=0, threads=0))]
+    /// Binary splits: key ('examples' or 'literals'), child_rule ('gap', 'examples', 'upper', 'lower' or 'lowest_lower'),
+    /// dfs_switch, switch_margin and memo (bytes), greedy (see engine::BinaryOptions); threads are those of the
+    /// depth-first search. Multiway splits: batch and threads of the batch search.
+    #[pyo3(signature = (lambd, n, print_iter, time_limit, memory_limit=None, progress=None, batch=0, threads=0, key="examples", child_rule="gap", dfs_switch=true, switch_margin=2u64 << 30, memo=1u64 << 30, greedy=true))]
     fn solve(
         &mut self,
         py: Python<'_>,
@@ -50,7 +53,21 @@ impl Search {
         progress: Option<Py<PyAny>>,
         batch: i64,
         threads: usize,
+        key: &str,
+        child_rule: &str,
+        dfs_switch: bool,
+        switch_margin: u64,
+        memo: u64,
+        greedy: bool,
     ) -> PyResult<(u64, &'static str)> {
+        let binary = BinaryOptions {
+            key: Key::parse(key).map_err(PyValueError::new_err)?,
+            child_rule: ChildRule::parse(child_rule).map_err(PyValueError::new_err)?,
+            dfs_switch,
+            switch_margin,
+            memo,
+            greedy,
+        };
         let engine = self.engine()?;
         let mut error: Option<PyErr> = None;
         let mut cb = |event: Event| -> bool {
@@ -70,7 +87,7 @@ impl Search {
             }
         };
         let batch = if batch < 0 { usize::MAX } else { batch as usize }; // -1: all the tips.
-        let lim = Limits { n, print_iter, time_limit, memory_limit, batch, threads };
+        let lim = Limits { n, print_iter, time_limit, memory_limit, batch, threads, binary };
         let result = engine.solve(lambd, &lim, &mut cb);
         if let Some(e) = error {
             return Err(e);

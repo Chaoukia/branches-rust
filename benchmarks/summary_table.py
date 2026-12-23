@@ -8,6 +8,10 @@ Reads the Python runs from results/rust_comparison.csv and the Rust runs from th
 the README and summary ratios.
 
 Usage: uv run python benchmarks/summary_table.py benchmarks/output/summary.jsonl
+
+Measures the classic search of Branches (branch classic-branches): on this branch the search with the binary
+encodings is hybrid Branches (README, "Hybrid search"), which has no batch search and does not reproduce the search
+graph of the Python implementation; the results in the README and in results/ were obtained with the classic search.
 """
 import sys, json, math
 import pandas as pd

@@ -1,730 +1,660 @@
 //! Search with binary data: binary classification ('binary' encoding) and multiclass classification ('multi'
-//! encoding). Port of branch_binary.py and branch_binary_multi.py, which differ only in the counts of the classes.
+//! encoding). The literal (attribute, value) has bit `2 * attribute + value`: the left child of a split has value 0,
+//! the right child value 1.
 //!
-//! The literal (attribute, value) has bit `2 * attribute + value` in the identifiers: the left child of a split with
-//! respect to an attribute has value 0, the right child value 1.
+//! Hybrid Branches: an AO* search on the AND/OR graph of the decision trees (an OR node is a branch, which takes the
+//! terminal action or one of its splits; an AND node is a split, both of whose children must be solved), followed, at a
+//! memory budget, by depth-first search at the tips of its best partial solution tree.
+//!
+//! The AO* search (the classic search of Branches is on the branch classic-branches):
+//!
+//! - A branch is identified by a 128-bit hash of its examples and depth (Key::Examples, the default: two paths reaching
+//!   the same examples share the branch), or of the literals of its path (Key::Literals). The memo stores the hash only,
+//!   checked against the number of examples and of the majority class of the branch on a match.
+//! - Expanding an OR node evaluates all its splits from class counts (each child's examples and majority count give its
+//!   bounds, as those of a new branch of Branches) but creates none of their children: a child OR node is created when
+//!   the selection first reaches it (looked up in the memo first: the graph is a DAG).
+//! - Each iteration selects one tip and expands it alone: from the root, the split of highest upper bound of each
+//!   incomplete OR node, then the incomplete child of that split chosen by the child rule (ChildRule::Gap by default:
+//!   the largest gap between its upper and lower bounds, the child whose value can drop the most).
+//! - An OR node is complete as soon as its upper bound (the terminal action or its best split, by upper bounds) meets
+//!   its lower bound (the best tree found below it: the terminal action or its best split, by lower bounds, a child not
+//!   created counting as a leaf). Children at the depth limit are leaves with exact values.
+//!
+//! The switch (BinaryOptions::dfs_switch, the default, with a memory limit): once the memory reaches the limit minus a
+//! margin, the graph stops growing, and each round takes the tips of the best partial solution tree, solves them
+//! exactly by depth-first branch and bound (dfs.rs) on `threads` threads, the largest first, makes them complete with
+//! their optimal values and updates the graph, until the root is complete or the time limit.
+//!
+//! The tree returned is the best tree found (the best splits by lower bounds followed from the root), with each solved
+//! tip replaced by its optimal subtree and, with BinaryOptions::greedy (the default), each open tip by a greedy subtree.
 
-use crate::arena::Arena;
-use crate::bits::{self, Id, IndexSet};
-use crate::data::{Data, Encoding};
-use crate::engine::{count_round, extract_tree, run, Engine, Event, Limits, NodeExport, SolveResult, Stats, Stepper, TreeNode};
-use crate::crew::{Crew, SendPtr};
-use crate::graph::{majority_first, majority_lowest, new_node, pending_vec_growth, Graph, Node, Params, NONE, NO_ATTRIBUTE};
-use crate::heap;
+use crate::bits;
+use crate::data::Data;
+use crate::dfs::{hash_examples, solve_tips, Ctx, SubNode, Tip, Worker, EPS};
+use crate::engine::{BinaryOptions, ChildRule, Engine, Event, Key, Limits, NodeExport, SolveResult, Stats, Status, TreeNode};
+use crate::memory::footprint;
+use hashbrown::HashTable;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::time::{Duration, Instant};
 
-const NO_KEY: u8 = u8::MAX;
+const NONE: u32 = u32::MAX;
 
-/// An entry of the queue of a branch: the split of the branch with respect to an attribute.
-///
-/// The Python implementation also stores value_complete, the sum of the values of the children found complete (those
-/// no longer in `mask`). It is not stored here (24 bytes per entry instead of 32): the value of a complete branch never
-/// changes, so value_complete is the sum of the values of the children outside `mask`, and with at most two terms this
-/// sum does not depend on the order of the additions: it is computed bit for bit as the Python implementation.
-#[derive(Clone, Copy, Debug)]
-pub struct Entry {
-    /// Sum of the values of the children.
-    pub value: f64,
-    /// The left and right children.
-    pub children: [u32; 2],
-    pub attribute: u16,
-    /// Bitmask of the incomplete children (bit 0: left, bit 1: right).
-    pub mask: u8,
-    /// The incomplete child to explore (lowest value_greedy), NO_KEY if none.
-    pub key: u8,
-}
-
-/// Sum of the values of the complete children of an entry: those outside its mask.
-#[inline(always)]
-fn value_complete<const W: usize>(e: &Entry, nodes: &Arena<Node<W>>) -> f64 {
-    match e.mask {
-        3 => 0.0,
-        2 => nodes[e.children[0]].value,
-        1 => nodes[e.children[1]].value,
-        _ => nodes[e.children[0]].value + nodes[e.children[1]].value,
-    }
-}
-
-/// Order of the queues: Python's heapq on the tuples (-value, -value_complete, attribute, ...).
-#[inline(always)]
-fn better<const W: usize>(a: &Entry, b: &Entry, nodes: &Arena<Node<W>>) -> bool {
-    if a.value != b.value {
-        return a.value > b.value;
-    }
-    let (ca, cb) = (value_complete(a, nodes), value_complete(b, nodes));
-    if ca != cb {
-        return ca > cb;
-    }
-    a.attribute < b.attribute
-}
-
-/// Buffers of an expansion (one per thread).
-#[derive(Default)]
-struct Scratch {
-    /// Bit vector of the branch being expanded.
-    bv: Vec<u64>,
-    /// Bit vectors of its examples of each class.
-    bvy: Vec<u64>,
-    /// Class counts of the branch being expanded.
-    counts_b: Vec<u32>,
-    counts: Vec<u32>,
-    /// Attributes whose split is not degenerate at the parent of the branch being expanded.
-    allowed: Vec<u64>,
-}
-
-impl Scratch {
-    fn new(data: &Data) -> Self {
-        let (words, k, q) = (data.words, data.n_classes, data.n_attributes);
-        Scratch { bv: vec![0; words], bvy: vec![0; k * words], counts_b: vec![0; k], counts: vec![0; k], allowed: vec![0; q.div_ceil(64)] }
-    }
-}
-
-/// In a plan, a child is referred to by its index in the arena, or, with this flag, by its index in the new
-/// branches of the plan.
-const NEW: u32 = 1 << 31;
-
-/// An entry of a planned queue: as Entry, with the values of its children (to order the queue before the new
-/// children are stored), and its children as references (see NEW).
+/// An AND node: the split of an OR node with respect to an attribute. Its children (left: value 0, right: value 1) are
+/// created when first reached; until then, their examples and majority counts give their bounds.
 #[derive(Clone, Copy)]
-struct PlanEntry {
-    value: f64,
-    values: [f64; 2],
-    children: [u32; 2],
+struct Split {
     attribute: u16,
-    mask: u8,
-    key: u8,
+    child: [u32; 2],
+    n: [u32; 2],
+    term: [u32; 2],
 }
 
-/// The order of `better`, on planned entries.
-#[inline(always)]
-fn better_plan(a: &PlanEntry, b: &PlanEntry) -> bool {
-    if a.value != b.value {
-        return a.value > b.value;
-    }
-    let complete = |e: &PlanEntry| match e.mask {
-        3 => 0.0,
-        2 => e.values[0],
-        1 => e.values[1],
-        _ => e.values[0] + e.values[1],
-    };
-    let (ca, cb) = (complete(a), complete(b));
-    if ca != cb {
-        return ca > cb;
-    }
-    a.attribute < b.attribute
+/// An OR node: a branch. Its examples are those of the path through which it was created (parent and literal).
+struct OrNode {
+    key: u128,
+    parent: u32,
+    lit: u16,
+    depth: u16,
+    n: u32,
+    term: u32,
+    /// Upper and lower bounds on its value (equal once complete).
+    ub: f64,
+    lb: f64,
+    complete: bool,
+    /// Index of its splits, NONE before its expansion.
+    exp: u32,
+    /// Its best split by lower bounds (NONE: the terminal action), and by upper bounds (to select).
+    best: u32,
+    sel: u32,
 }
 
-/// A planned expansion (see BinarySearch::plan). Its buffers are reused from an expansion to the next.
-#[derive(Default)]
-struct Plan<const W: usize> {
-    b: u32,
-    /// The expanded branch, updated (except its expansion index).
-    node: Option<Node<W>>,
-    /// The new children.
-    new: Vec<Node<W>>,
-    /// The queue, in the order of a heap.
-    entries: Vec<PlanEntry>,
-}
-
-pub struct BinarySearch<const W: usize> {
-    data: Data,
-    p: Params,
-    g: Graph<W>,
-    /// The queues of the expanded branches, as heaps; after the compaction of a branch, only the entry of its optimal
-    /// attribute (to retrieve the Decision Tree), or none.
-    exps: Vec<Box<[Entry]>>,
-    root: u32,
-    // Buffers.
-    scratch: Scratch,
+/// The AND/OR graph of the AO* search and its buffers.
+struct Graph {
+    lambd: f64,
+    n_total: f64,
+    max_depth: u32,
+    opts: BinaryOptions,
+    nodes: Vec<OrNode>,
+    splits: Vec<Box<[Split]>>,
+    table: HashTable<u32>,
+    expansions: u64,
+    s: Vec<u64>,
+    by_class: Vec<u64>,
     path: Vec<u32>,
-    /// Attributes treated by update_parent: treated[a] == generation.
-    treated: Vec<u32>,
-    generation: u32,
-    plan_buffer: Plan<W>,
-    resolved: Vec<u32>,
-    // Batch search (step_batch).
-    /// The workers planning the expansions of a round (during solve), their buffers and the plans of the round.
-    crew: Option<Crew>,
-    threads: usize,
-    scratches: Vec<Scratch>,
-    plans: Vec<Plan<W>>,
-    /// Branches reached by the selection of the round.
-    round_visited: IndexSet,
-    /// Branches expanded in the round.
-    round_expanded: IndexSet,
-    /// Branches of the round through which the selection descended, with their depth: they are backpropagated.
-    round_internal: Vec<(u32, u32)>,
-    /// Leaves of the round: (branch, parent through which it was reached, its value of the parent's best attribute).
-    round_leaves: Vec<(u32, u32, u8)>,
+}
+
+impl Graph {
+    fn new(d: &Data, lambd: f64, max_depth: u32, opts: BinaryOptions) -> Graph {
+        let mut g = Graph {
+            lambd,
+            n_total: d.n_total as f64,
+            max_depth,
+            opts,
+            nodes: Vec::new(),
+            splits: Vec::new(),
+            table: HashTable::new(),
+            expansions: 0,
+            s: vec![0; d.words],
+            by_class: vec![0; d.n_classes * d.words],
+            path: Vec::new(),
+        };
+        let term = (0..d.n_classes).map(|k| bits::popcount(d.class(k))).max().unwrap_or(0);
+        let key = if opts.key == Key::Examples { hash_examples(&d.full, 0) } else { 0 };
+        g.create(key, NONE, 0, 0, d.n_total as u32, term);
+        g
+    }
+
+    /// Bounds and completeness of a branch with `n` examples, `term` of its majority class and `r` levels left, not
+    /// expanded (those of a new branch of Branches).
+    #[inline]
+    fn bounds(&self, n: u32, term: u32, r: u32) -> (f64, f64, bool) {
+        let t = term as f64 / self.n_total;
+        if r == 0 {
+            return (t, t, true);
+        }
+        let s = n as f64 / self.n_total - self.lambd;
+        let u = if s > t { s } else { t };
+        (u, t, u <= t + EPS)
+    }
+
+    fn create(&mut self, key: u128, parent: u32, lit: u16, depth: u16, n: u32, term: u32) -> u32 {
+        let (ub, lb, complete) = self.bounds(n, term, self.max_depth - depth as u32);
+        let i = self.nodes.len() as u32;
+        self.nodes.push(OrNode { key, parent, lit, depth, n, term, ub, lb, complete, exp: NONE, best: NONE, sel: NONE });
+        let nodes = &self.nodes;
+        self.table.insert_unique(key as u64, i, |&x| nodes[x as usize].key as u64);
+        i
+    }
+
+    /// The literals of the path of OR node `b`.
+    fn lits(&self, mut b: u32) -> Vec<usize> {
+        let mut out = Vec::new();
+        while self.nodes[b as usize].parent != NONE {
+            out.push(self.nodes[b as usize].lit as usize);
+            b = self.nodes[b as usize].parent;
+        }
+        out
+    }
+
+    /// The examples of the path `lits` into `out`.
+    fn examples_of(d: &Data, lits: &[usize], out: &mut [u64]) {
+        out.copy_from_slice(&d.full);
+        for &l in lits {
+            bits::and_into(out, d.lit(l));
+        }
+    }
+
+    /// The path key (XOR of the codes of its literals) of the path `lits`.
+    fn path_key(z: &[u128], lits: &[usize]) -> u128 {
+        lits.iter().fold(0, |k, &l| k ^ z[l])
+    }
+
+    /// Bounds and completeness of child `v` of split `sp`, whose children have `r` levels left.
+    #[inline]
+    fn child(&self, sp: &Split, v: usize, r: u32) -> (f64, f64, bool) {
+        if sp.child[v] != NONE {
+            let c = &self.nodes[sp.child[v] as usize];
+            (c.ub, c.lb, c.complete)
+        } else {
+            self.bounds(sp.n[v], sp.term[v], r)
+        }
+    }
+
+    /// Recomputes the bounds of the expanded OR node `b` from its splits.
+    fn evaluate(&mut self, b: u32) {
+        let node = &self.nodes[b as usize];
+        let r = self.max_depth - node.depth as u32 - 1;
+        let t = node.term as f64 / self.n_total;
+        let (mut ub, mut lb, mut best, mut sel, mut best_u) = (t, t, NONE, NONE, f64::NEG_INFINITY);
+        for (i, sp) in self.splits[node.exp as usize].iter().enumerate() {
+            let (u0, l0, _) = self.child(sp, 0, r);
+            let (u1, l1, _) = self.child(sp, 1, r);
+            let (eu, el) = (-self.lambd + u0 + u1, -self.lambd + l0 + l1);
+            if eu > best_u + EPS {
+                best_u = eu;
+                sel = i as u32;
+            }
+            if el > lb {
+                lb = el;
+                best = i as u32;
+            }
+        }
+        if best_u > ub {
+            ub = best_u;
+        }
+        let node = &mut self.nodes[b as usize];
+        node.ub = ub;
+        node.lb = lb;
+        node.best = best;
+        node.sel = sel;
+        node.complete = ub <= lb + EPS;
+    }
+
+    /// Expands the OR node `b`: evaluates all its splits from class counts, creating none of their children.
+    fn expand(&mut self, d: &Data, b: u32) {
+        self.expansions += 1;
+        let (w, k) = (d.words, d.n_classes);
+        let lits = self.lits(b);
+        let mut s = std::mem::take(&mut self.s);
+        Graph::examples_of(d, &lits, &mut s);
+        let mut totals = vec![0u32; k];
+        for c in 0..k {
+            bits::and_to(&mut self.by_class[c * w..(c + 1) * w], &s, d.class(c));
+            totals[c] = bits::popcount(&self.by_class[c * w..(c + 1) * w]);
+        }
+        let n: u32 = totals.iter().sum();
+        let mut splits = Vec::new();
+        let mut right = vec![0u32; k];
+        for a in 0..d.n_attributes {
+            let lit = d.lit(d.offsets[a] + 1);
+            let n_right = bits::popcount_and(&s, lit);
+            if n_right == 0 || n_right == n {
+                continue; // Degenerate (the attributes of the path included).
+            }
+            let mut rest = n_right;
+            for c in 0..k - 1 {
+                right[c] = bits::popcount_and(&self.by_class[c * w..(c + 1) * w], lit);
+                rest -= right[c];
+            }
+            right[k - 1] = rest;
+            let (mut t0, mut t1) = (0, 0);
+            for c in 0..k {
+                t0 = t0.max(totals[c] - right[c]);
+                t1 = t1.max(right[c]);
+            }
+            splits.push(Split { attribute: a as u16, child: [NONE; 2], n: [n - n_right, n_right], term: [t0, t1] });
+        }
+        self.s = s;
+        self.nodes[b as usize].exp = self.splits.len() as u32;
+        self.splits.push(splits.into_boxed_slice());
+        self.evaluate(b);
+    }
+
+    /// Child `v` of split `i` of OR node `b`, created if needed (looked up in the memo first, the hash checked against
+    /// the number of examples and of the majority class).
+    fn child_node(&mut self, d: &Data, z: &[u128], b: u32, i: usize, v: usize) -> u32 {
+        let e = self.nodes[b as usize].exp as usize;
+        let sp = self.splits[e][i];
+        if sp.child[v] != NONE {
+            return sp.child[v];
+        }
+        let lit = d.offsets[sp.attribute as usize] + v;
+        let depth = self.nodes[b as usize].depth + 1;
+        let key = match self.opts.key {
+            Key::Literals => self.nodes[b as usize].key ^ z[lit],
+            Key::Examples => {
+                let mut lits = self.lits(b);
+                lits.push(lit);
+                let mut s = std::mem::take(&mut self.s);
+                Graph::examples_of(d, &lits, &mut s);
+                let h = hash_examples(&s, depth as u32);
+                self.s = s;
+                h
+            }
+        };
+        let (n, term) = (sp.n[v], sp.term[v]);
+        let found = {
+            let nodes = &self.nodes;
+            self.table.find(key as u64, |&x| {
+                let c = &nodes[x as usize];
+                c.key == key && c.n == n && c.term == term && c.depth == depth
+            })
+        };
+        let id = match found {
+            Some(&id) => id,
+            None => self.create(key, b, lit as u16, depth, n, term),
+        };
+        self.splits[e][i].child[v] = id;
+        id
+    }
+
+    /// One iteration: selects a tip, creating the OR nodes reached for the first time, expands it, and updates the path
+    /// bottom-up.
+    fn step(&mut self, d: &Data, z: &[u128]) {
+        let mut path = std::mem::take(&mut self.path);
+        path.clear();
+        let mut b = 0u32;
+        loop {
+            path.push(b);
+            if self.nodes[b as usize].exp == NONE {
+                self.expand(d, b);
+                break;
+            }
+            self.evaluate(b); // Its children may have changed through other parents.
+            let node = &self.nodes[b as usize];
+            if node.complete {
+                break;
+            }
+            let (e, i, r) = (node.exp as usize, node.sel as usize, self.max_depth - node.depth as u32 - 1);
+            let sp = self.splits[e][i];
+            let mut v = 2;
+            let mut best_score = f64::NEG_INFINITY;
+            for c in 0..2 {
+                let (u, l, done) = self.child(&sp, c, r);
+                let score = match self.opts.child_rule {
+                    ChildRule::Gap => u - l,
+                    ChildRule::Examples => sp.n[c] as f64,
+                    ChildRule::Upper => u,
+                    ChildRule::Lower => l,
+                    ChildRule::LowestLower => -l,
+                };
+                if !done && score > best_score {
+                    best_score = score;
+                    v = c;
+                }
+            }
+            debug_assert!(v < 2, "a selected split has an incomplete child");
+            b = self.child_node(d, z, b, i, v);
+            if self.nodes[b as usize].complete {
+                break; // Found complete in the memo: the path is updated.
+            }
+        }
+        for &p in path.iter().rev() {
+            if self.nodes[p as usize].exp != NONE {
+                self.evaluate(p);
+            }
+        }
+        self.path = path;
+    }
+
+    /// The tips of the best partial solution tree: both incomplete children of the selected split of each incomplete OR
+    /// node reached from the root (created if needed); the unexpanded ones are the tips. The OR nodes traversed are
+    /// kept for `close`.
+    fn tips(&mut self, d: &Data, z: &[u128]) -> Vec<u32> {
+        let mut internal = std::mem::take(&mut self.path);
+        internal.clear();
+        let mut tips = Vec::new();
+        let mut seen: HashMap<u32, ()> = HashMap::new();
+        let mut stack = vec![0u32];
+        while let Some(b) = stack.pop() {
+            if self.nodes[b as usize].complete || seen.insert(b, ()).is_some() {
+                continue;
+            }
+            if self.nodes[b as usize].exp == NONE {
+                tips.push(b);
+                continue;
+            }
+            self.evaluate(b);
+            if self.nodes[b as usize].complete {
+                continue;
+            }
+            internal.push(b);
+            let (e, i, r) = (self.nodes[b as usize].exp as usize, self.nodes[b as usize].sel as usize, self.max_depth - self.nodes[b as usize].depth as u32 - 1);
+            for v in 0..2 {
+                let sp = self.splits[e][i];
+                if !self.child(&sp, v, r).2 {
+                    stack.push(self.child_node(d, z, b, i, v));
+                }
+            }
+        }
+        self.path = internal;
+        tips
+    }
+
+    /// Makes the tips `solved` (OR node, optimal value) complete, then updates the OR nodes traversed by the last call
+    /// to `tips` by decreasing depth. A solved tip stays unexpanded: its subtree is kept by the caller.
+    fn close(&mut self, solved: &[(u32, f64)]) {
+        for &(b, v) in solved {
+            let n = &mut self.nodes[b as usize];
+            n.ub = v;
+            n.lb = v;
+            n.complete = true;
+        }
+        let mut internal = std::mem::take(&mut self.path);
+        internal.sort_by_key(|&b| std::cmp::Reverse(self.nodes[b as usize].depth));
+        for &b in &internal {
+            self.evaluate(b);
+        }
+        self.path = internal;
+    }
+}
+
+/// A leaf of the best tree found: its OR node (NONE for a child not created), the literals of its path, whether it is
+/// open (not complete), and its index in the tree being built.
+struct Leaf {
+    node: u32,
+    lits: Vec<usize>,
+    open: bool,
+    index: usize,
+}
+
+pub struct BinarySearch {
+    data: Data,
+    max_depth: u32,
+    /// Random 128-bit code of each literal (path keys).
+    zobrist: Vec<u128>,
+    g: Option<Graph>,
+    /// Optimal subtrees of the tips solved by the depth-first search.
+    subtrees: HashMap<u32, Vec<SubNode>>,
+    /// The tree returned, built at the end of `solve`.
+    tree: Option<Vec<TreeNode>>,
     stats: Stats,
 }
 
-impl<const W: usize> BinarySearch<W> {
+fn splitmix(state: &mut u64) -> u64 {
+    *state = state.wrapping_add(0x9E3779B97F4A7C15);
+    let mut z = *state;
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D049BB133111EB);
+    z ^ (z >> 31)
+}
+
+impl BinarySearch {
     pub fn new(data: Data, max_depth: Option<u32>) -> Self {
-        let p = Params {
-            lambd: 0.0,
-            n_total: data.n_total as f64,
-            max_depth: max_depth.unwrap_or(u32::MAX),
-            n_attributes: data.n_attributes as u32,
-        };
-        let q = data.n_attributes;
-        BinarySearch {
-            p,
-            g: Graph::new(),
-            exps: Vec::new(),
-            root: NONE,
-            scratch: Scratch::new(&data),
-            path: Vec::new(),
-            treated: vec![0; q],
-            generation: 0,
-            plan_buffer: Plan::default(),
-            resolved: Vec::new(),
-            crew: None,
-            threads: 0,
-            scratches: Vec::new(),
-            plans: Vec::new(),
-            round_visited: IndexSet::default(),
-            round_expanded: IndexSet::default(),
-            round_internal: Vec::new(),
-            round_leaves: Vec::new(),
-            stats: Stats::default(),
+        let mut seed = 0x5EED_u64;
+        let zobrist = (0..data.n_lits).map(|_| ((splitmix(&mut seed) as u128) << 64) | splitmix(&mut seed) as u128).collect();
+        let max_depth = max_depth.unwrap_or(u32::MAX).min(data.n_attributes as u32);
+        BinarySearch { data, max_depth, zobrist, g: None, subtrees: HashMap::new(), tree: None, stats: Stats::default() }
+    }
+
+    /// Rounds of depth-first search at the tips of the best partial solution tree, until the root is complete, the
+    /// deadline or an interruption (returned true).
+    fn dfs_rounds(&mut self, lim: &Limits, lambd: f64, deadline: Instant, cb: &mut dyn FnMut(Event) -> bool) -> bool {
+        let (data, zobrist) = (&self.data, &self.zobrist);
+        let g = self.g.as_mut().unwrap();
+        let ctx = Ctx {
             data,
-        }
-    }
-
-    /// Evaluates the root and splits it with respect to every attribute (LatticeBinary.initialise).
-    fn initialise(&mut self) {
-        let counts: Vec<u32> = (0..self.data.n_classes).map(|c| bits::popcount(self.data.class(c))).collect();
-        let (pred, pred_n) = if self.data.encoding == Encoding::Multi {
-            // As class_counts.majority: ties broken by the first example.
-            majority_first(&counts, |c| bits::first(self.data.class(c)).unwrap())
-        } else {
-            majority_lowest(&counts)
+            lambd,
+            n_total: data.n_total as f64,
+            max_depth: self.max_depth,
+            zobrist,
+            example_keys: g.opts.key == Key::Examples,
+            deadline,
+            abort: AtomicBool::new(false),
         };
-        let root = new_node(Id::zero(), self.data.n_total as u32, pred, pred_n, &self.p);
-        self.root = self.g.insert(root);
-        self.expand(self.root, None);
-    }
-
-    /// Plans the expansion of branch `b`, whose parent on the selection path is `parent` (None for the root): splits it
-    /// with respect to each of its remaining attributes. Only reads the search graph, so that the expansions of a round
-    /// can be planned in parallel: the children that are not in the memo yet are returned as new branches, and the
-    /// queue and the updates of `b` are computed but not applied (see apply).
-    fn plan(&self, b: u32, parent: Option<u32>, s: &mut Scratch, out: &mut Plan<W>) {
-        let words = self.data.words;
-        let k = self.data.n_classes;
-        let node = self.g.nodes[b];
-        debug_assert!(node.exp == NONE, "The branch has already been expanded.");
-        let id = node.id;
-
-        // Bit vector of the branch: the conjunction of the indicator vectors of its literals.
-        s.bv.copy_from_slice(&self.data.full);
-        id.for_each_bit(|l| bits::and_into(&mut s.bv, self.data.lit(l)));
-        for c in 0..k {
-            bits::and_to(&mut s.bvy[c * words..(c + 1) * words], &s.bv, self.data.class(c));
-            s.counts_b[c] = bits::popcount(&s.bvy[c * words..(c + 1) * words]);
-        }
-        let n_b = node.n_samples;
-
-        // An attribute whose split is degenerate at the parent (all its examples have the same value) is degenerate
-        // at the branch too: it is skipped. These are the attributes without an entry in the parent's queue.
-        let prune = parent.is_some();
-        if let Some(parent) = parent {
-            s.allowed.fill(0);
-            for e in self.exps[self.g.nodes[parent].exp as usize].iter() {
-                let a = e.attribute as usize;
-                s.allowed[a >> 6] |= 1u64 << (a & 63);
-            }
-        }
-
-        let lambd = self.p.lambd;
-        let mut value_greedy = node.value_greedy;
-        let mut attribute_opt = node.attribute_opt;
-        out.b = b;
-        out.new.clear();
-        out.entries.clear();
-        let new = &mut out.new;
-        let entries = &mut out.entries;
-        // A new child: stored in the plan, referred to with the flag NEW.
-        let mut add = |node: Node<W>| -> (u32, Node<W>) {
-            new.push(node);
-            ((new.len() - 1) as u32 | NEW, node)
-        };
-        for a in 0..self.data.n_attributes {
-            let (bit_l, bit_r) = (2 * a, 2 * a + 1);
-            if id.get(bit_l) || id.get(bit_r) {
-                continue; // Attribute already used by the branch.
-            }
-            if prune && (s.allowed[a >> 6] >> (a & 63)) & 1 == 0 {
-                continue;
-            }
-            let (id_l, id_r) = (id.with(bit_l), id.with(bit_r));
-            let old = |i: u32| (i, self.g.nodes[i]);
-            let ((l, nl), (r, nr)) = match self.g.find(&id_l) {
-                Some(l) => {
-                    let n_l = self.g.nodes[l].n_samples;
-                    if n_l == n_b || n_l == 0 {
-                        continue; // Degenerate split.
-                    }
-                    match self.g.find(&id_r) {
-                        Some(r) => (old(l), old(r)),
-                        None => {
-                            self.count(s, bit_r);
-                            (old(l), add(self.create(id_r, &s.counts)))
-                        }
-                    }
-                }
-                None => match self.g.find(&id_r) {
-                    Some(r) => {
-                        let n_r = self.g.nodes[r].n_samples;
-                        if n_r == n_b || n_r == 0 {
-                            continue;
-                        }
-                        self.count(s, bit_l);
-                        (add(self.create(id_l, &s.counts)), old(r))
-                    }
-                    None => {
-                        let n_r = self.count(s, bit_r);
-                        if n_r == n_b || n_r == 0 {
-                            continue;
-                        }
-                        let r = add(self.create(id_r, &s.counts));
-                        for c in 0..k {
-                            s.counts[c] = s.counts_b[c] - s.counts[c];
-                        }
-                        (add(self.create(id_l, &s.counts)), r)
-                    }
-                },
-            };
-
-            let value = nl.value + nr.value;
-            let value_children_greedy = nl.value_greedy + nr.value_greedy;
-            let mut mask = 0u8;
-            let mut key = NO_KEY;
-            let mut value_greedy_min = f64::INFINITY;
-            if !nl.complete() {
-                mask |= 1;
-                key = 0;
-                value_greedy_min = nl.value_greedy;
-            }
-            if !nr.complete() {
-                mask |= 2;
-                if nr.value_greedy < value_greedy_min {
-                    key = 1;
-                }
-            }
-            entries.push(PlanEntry { value, values: [nl.value, nr.value], children: [l, r], attribute: a as u16, mask, key });
-            let value_children_greedy = -lambd + value_children_greedy;
-            if value_children_greedy > value_greedy {
-                attribute_opt = a as u16;
-                value_greedy = value_children_greedy;
-            }
-        }
-
-        heap::heapify(entries, better_plan);
-        let mut updated = node;
-        updated.value_greedy = value_greedy;
-        updated.attribute_opt = attribute_opt;
-        let value_terminal = updated.value_terminal(self.p.n_total);
-        if let Some(top) = entries.first() {
-            updated.value = top.value - lambd;
-            if top.mask == 0 {
-                updated.set_complete(); // The best split has complete children only.
-            }
-            if updated.value <= value_terminal {
-                updated.set_complete();
-                updated.set_terminal();
-                updated.value = value_terminal;
-            }
-        } else {
-            // Every split is degenerate.
-            updated.set_complete();
-            updated.set_terminal();
-            updated.value = value_terminal;
-        }
-        out.node = Some(updated);
-    }
-
-    /// Class counts of the examples of the branch being planned that have the literal `lit`, in s.counts.
-    #[inline]
-    fn count(&self, s: &mut Scratch, lit: usize) -> u32 {
-        let words = self.data.words;
-        let m = self.data.lit(lit);
-        let mut n = 0;
-        for c in 0..self.data.n_classes {
-            let x = bits::popcount_and(&s.bvy[c * words..(c + 1) * words], m);
-            s.counts[c] = x;
-            n += x;
-        }
-        n
-    }
-
-    /// The new branch `id`, with class counts `counts`.
-    #[inline]
-    fn create(&self, id: Id<W>, counts: &[u32]) -> Node<W> {
-        let n: u32 = counts.iter().sum();
-        let (pred, pred_n) = majority_lowest(counts);
-        new_node(id, n, pred, pred_n, &self.p)
-    }
-
-    /// Applies a planned expansion: stores its new children, its queue, and the updates of the expanded branch. With
-    /// `shared`, other expansions of the round may have stored the same new children: they are looked up first.
-    fn apply(&mut self, plan: &Plan<W>, shared: bool) {
-        self.resolved.clear();
-        for &node in &plan.new {
-            let i = if shared { self.g.find_or_insert(node) } else { self.g.insert(node) };
-            self.resolved.push(i);
-        }
-        let resolved = &self.resolved;
-        let child = |c: u32| if c & NEW != 0 { resolved[(c & !NEW) as usize] } else { c };
-        // The order of the heap is kept: the entries compare as their plans did.
-        let entries: Box<[Entry]> = plan
-            .entries
-            .iter()
-            .map(|e| Entry { value: e.value, children: [child(e.children[0]), child(e.children[1])], attribute: e.attribute, mask: e.mask, key: e.key })
-            .collect();
-        let mut node = plan.node.expect("a planned expansion");
-        node.exp = self.exps.len() as u32;
-        self.exps.push(entries);
-        self.stats.expansions += 1;
-        self.g.nodes[plan.b] = node;
-        if node.complete() {
-            self.compact(plan.b);
-        }
-    }
-
-    /// Expands branch `b` (plans and applies its expansion).
-    fn expand(&mut self, b: u32, parent: Option<u32>) {
-        let mut s = std::mem::take(&mut self.scratch);
-        let mut plan = std::mem::take(&mut self.plan_buffer);
-        self.plan(b, parent, &mut s, &mut plan);
-        self.apply(&plan, false);
-        self.scratch = s;
-        self.plan_buffer = plan;
-    }
-
-    /// Selection of the batch search: descends from `b` through the incomplete children of the best split of each
-    /// branch (the child of `key` first, so that the first leaf is the one of the serial selection), until k leaves
-    /// (unexpanded or complete branches) are reached.
-    fn descend(&mut self, b: u32, k: usize) {
-        self.round_visited.insert(b);
-        let top = self.exps[self.g.nodes[b].exp as usize][0];
-        let order = if top.key == 1 { [1, 0] } else { [0, 1] };
-        for c in order {
-            if (top.mask >> c) & 1 == 0 {
-                continue;
-            }
-            if self.round_leaves.len() >= k {
+        let threads = if lim.threads == 0 { std::thread::available_parallelism().map_or(1, |n| n.get()) } else { lim.threads };
+        let cap = (g.opts.memo / threads as u64 / 48) as usize; // About 48 bytes per entry of a memo.
+        let mut workers: Vec<Worker> = (0..threads).map(|_| Worker::new(&ctx, cap)).collect();
+        let mut idle = 0;
+        let mut interrupted = false;
+        while !g.nodes[0].complete && Instant::now() < deadline {
+            let mut tips: Vec<Tip> = g
+                .tips(data, zobrist)
+                .into_iter()
+                .map(|b| {
+                    let lits = g.lits(b);
+                    let mut s = vec![0u64; data.words];
+                    Graph::examples_of(data, &lits, &mut s);
+                    Tip { node: b, s, key: Graph::path_key(zobrist, &lits), depth: lits.len() as u32 }
+                })
+                .collect();
+            // Without tips, the leaves reached were made complete through another parent: the update still applies.
+            idle = if tips.is_empty() { idle + 1 } else { 0 };
+            if idle > 1000 {
                 break;
             }
-            let child = top.children[c];
-            if self.round_visited.contains(&child) {
-                continue; // Reached through another parent (the search graph is a DAG).
+            tips.sort_by_key(|t| std::cmp::Reverse(bits::popcount(&t.s)));
+            let results = solve_tips(&tips, &mut workers, &ctx);
+            let mut solved = Vec::new();
+            for (tip, r) in tips.iter().zip(results) {
+                if let Some((v, tree)) = r {
+                    solved.push((tip.node, v));
+                    self.subtrees.insert(tip.node, tree);
+                }
             }
-            let n = &self.g.nodes[child];
-            if n.complete() || n.exp == NONE {
-                self.round_visited.insert(child);
-                self.round_leaves.push((child, b, c as u8));
+            self.stats.tips_solved += solved.len() as u64;
+            g.close(&solved);
+            self.stats.rounds += 1;
+            if ctx.abort.load(Relaxed) {
+                break;
+            }
+            if !cb(Event::Tick) {
+                interrupted = true;
+                break;
+            }
+        }
+        self.stats.dfs_expansions = workers.iter().map(|w| w.expansions).sum();
+        interrupted
+    }
+
+    /// The best tree found: the best splits by lower bounds followed from the root, the solved tips replaced by their
+    /// subtrees, and with `greedy` the open tips by greedy subtrees.
+    fn build_tree(&mut self, lambd: f64, greedy: bool) {
+        let (data, zobrist, g) = (&self.data, &self.zobrist, self.g.as_ref().unwrap());
+        let ctx = Ctx {
+            data,
+            lambd,
+            n_total: data.n_total as f64,
+            max_depth: self.max_depth,
+            zobrist,
+            example_keys: g.opts.key == Key::Examples,
+            deadline: Instant::now() + Duration::from_secs(1 << 30),
+            abort: AtomicBool::new(false),
+        };
+        let mut worker = Worker::new(&ctx, 1024);
+        // The top of the tree, from the graph; its leaves are completed below.
+        let mut tree: Vec<TreeNode> = Vec::new();
+        let mut leaves: Vec<Leaf> = Vec::new();
+        let mut stack: Vec<(u32, Vec<usize>, usize, usize)> = vec![(0, Vec::new(), usize::MAX, 0)]; // (node, path, parent, position)
+        while let Some((b, lits, parent, position)) = stack.pop() {
+            let index = tree.len();
+            tree.push(TreeNode { attribute: None, children: Vec::new(), pred: 0, depth: lits.len() as u32 });
+            if parent != usize::MAX {
+                tree[parent].children[position] = index;
+            }
+            let node = &g.nodes[b as usize];
+            if node.exp == NONE || node.best == NONE {
+                leaves.push(Leaf { node: b, lits, open: !node.complete, index });
+                continue;
+            }
+            let sp = g.splits[node.exp as usize][node.best as usize];
+            tree[index].attribute = Some(sp.attribute as usize);
+            tree[index].children = vec![usize::MAX; 2];
+            let r = self.max_depth - node.depth as u32 - 1;
+            for v in (0..2).rev() {
+                let mut child_lits = lits.clone();
+                child_lits.push(data.offsets[sp.attribute as usize] + v);
+                if sp.child[v] != NONE {
+                    stack.push((sp.child[v], child_lits, index, v));
+                } else {
+                    // A child not created: a leaf, open if its bounds differ.
+                    let i = tree.len();
+                    tree.push(TreeNode { attribute: None, children: Vec::new(), pred: 0, depth: child_lits.len() as u32 });
+                    tree[index].children[v] = i;
+                    let open = !g.bounds(sp.n[v], sp.term[v], r).2;
+                    leaves.push(Leaf { node: NONE, lits: child_lits, open, index: i });
+                }
+            }
+        }
+        let mut s = vec![0u64; data.words];
+        for leaf in leaves {
+            Graph::examples_of(data, &leaf.lits, &mut s);
+            let depth = leaf.lits.len() as u32;
+            let mut sub = Vec::new();
+            if let Some(t) = (leaf.node != NONE).then(|| self.subtrees.get(&leaf.node)).flatten() {
+                sub = t.clone();
+            } else if leaf.open && greedy {
+                worker.greedy(&s, depth, &mut sub);
+                self.stats.greedy_tips += (sub.len() > 1) as u64;
             } else {
-                self.descend(child, k);
+                worker.greedy_leaf(&s, depth, &mut sub);
             }
-        }
-        self.round_internal.push((b, self.g.nodes[b].depth()));
-    }
-
-    /// Adds `b` to the tips of the round, unless it is complete, already expanded or already a tip.
-    fn add_tip(&mut self, tips: &mut Vec<(u32, u32)>, b: u32, parent: u32) {
-        let n = &self.g.nodes[b];
-        if !n.complete() && n.exp == NONE && self.round_expanded.insert(b) {
-            tips.push((b, parent));
-        }
-    }
-
-
-    /// Releases the queue of a complete branch, keeping only the children of its optimal attribute.
-    fn compact(&mut self, b: u32) {
-        let node = self.g.nodes[b];
-        let e = node.exp as usize;
-        let kept: Box<[Entry]> = if node.terminal() || node.attribute_opt == NO_ATTRIBUTE {
-            Vec::new().into_boxed_slice()
-        } else {
-            let entry = *self.exps[e].iter().find(|x| x.attribute == node.attribute_opt).expect("optimal attribute in the queue");
-            vec![entry].into_boxed_slice()
-        };
-        self.exps[e] = kept;
-    }
-
-    /// Updates a parent during backpropagation (LatticeBinary.update_parent): re-evaluates the entries at the top of
-    /// its queue until the top is an entry already re-evaluated.
-    fn update_parent(&mut self, pi: u32) {
-        let lambd = self.p.lambd;
-        let n_total = self.p.n_total;
-        self.generation = self.generation.wrapping_add(1);
-        if self.generation == 0 {
-            self.treated.fill(0);
-            self.generation = 1;
-        }
-        let generation = self.generation;
-        let e = self.g.nodes[pi].exp as usize;
-        loop {
-            let top = self.exps[e][0];
-            let a = top.attribute as usize;
-            if self.treated[a] == generation {
-                break;
-            }
-            if top.mask == 0 {
-                // The best split has complete children only: the parent is complete.
-                let p = &mut self.g.nodes[pi];
-                p.set_complete();
-                p.attribute_opt = top.attribute;
-                let x = -lambd + top.value;
-                if x > p.value_greedy {
-                    p.value_greedy = x;
-                }
-                let value_terminal = p.value_terminal(n_total);
-                p.value = if x > value_terminal { x } else { value_terminal };
-                if p.value == value_terminal {
-                    p.set_terminal();
-                    p.attribute_opt = NO_ATTRIBUTE;
-                }
-                return;
-            }
-            let value_complete = value_complete(&top, &self.g.nodes);
-            let mut value = value_complete;
-            let mut value_greedy = value_complete;
-            let mut value_greedy_min = f64::INFINITY;
-            let mut key = top.key;
-            let mut discard = 0u8;
-            for c in 0..2 {
-                if (top.mask >> c) & 1 == 0 {
-                    continue;
-                }
-                let child = &self.g.nodes[top.children[c]];
-                value += child.value;
-                value_greedy += child.value_greedy;
-                if child.complete() {
-                    discard |= 1 << c;
-                } else if child.value_greedy < value_greedy_min {
-                    value_greedy_min = child.value_greedy;
-                    key = c as u8;
+            // The root of the subtree takes the place of the leaf; its descendants are appended.
+            let offset = tree.len();
+            let shift = |j: usize| if j == 0 { leaf.index } else { offset + j - 1 };
+            for (j, n) in sub.iter().enumerate() {
+                let node = TreeNode {
+                    attribute: n.attribute,
+                    children: if n.attribute.is_some() { vec![shift(n.children[0]), shift(n.children[1])] } else { Vec::new() },
+                    pred: n.pred as u32,
+                    depth: n.depth,
+                };
+                if j == 0 {
+                    tree[leaf.index] = node;
+                } else {
+                    tree.push(node);
                 }
             }
-            let mask = top.mask & !discard;
-            let value_greedy = -lambd + value_greedy;
-            let p = &mut self.g.nodes[pi];
-            if value_greedy > p.value_greedy {
-                p.attribute_opt = top.attribute;
-                p.value_greedy = value_greedy;
-            }
-            let entry = Entry { value, children: top.children, attribute: top.attribute, mask, key };
-            let nodes = &self.g.nodes;
-            heap::replace_top(&mut self.exps[e], entry, |a, b| better(a, b, nodes));
-            self.treated[a] = generation;
         }
-        let top = self.exps[e][0];
-        let p = &mut self.g.nodes[pi];
-        let value_terminal = p.value_terminal(n_total);
-        let x = -lambd + top.value;
-        p.value = if value_terminal > x { value_terminal } else { x };
-        if p.value == value_terminal {
-            p.set_complete();
-            p.set_terminal();
-            p.attribute_opt = NO_ATTRIBUTE;
-            return;
-        }
-        if top.mask == 0 {
-            p.set_complete();
-        }
-    }
-
-    /// Selects the most promising branch, following the tops of the queues from the root, into self.path.
-    fn select(&mut self) {
-        self.path.clear();
-        let mut b = self.root;
-        self.path.push(b);
-        loop {
-            let node = &self.g.nodes[b];
-            if node.exp == NONE || node.complete() {
-                break;
-            }
-            let top = &self.exps[node.exp as usize][0];
-            debug_assert!(top.key != NO_KEY);
-            b = top.children[top.key as usize];
-            self.path.push(b);
-        }
-    }
-
-    fn backpropagate(&mut self, path: &[u32]) {
-        for i in (0..path.len() - 1).rev() {
-            let p = path[i];
-            self.update_parent(p);
-            if self.g.nodes[p].complete() {
-                self.compact(p);
-            }
-        }
+        self.tree = Some(tree);
     }
 }
 
-impl<const W: usize> Stepper for BinarySearch<W> {
-    /// One round of the batch search: selects up to k leaves of the best partial solution tree, expands them (with
-    /// their siblings, as the serial search), then backpropagates the branches of the round by decreasing depth, so
-    /// that a parent is updated once all its children of the round are.
-    fn step_batch(&mut self, k: usize) {
-        self.round_visited.clear();
-        self.round_expanded.clear();
-        self.round_internal.clear();
-        self.round_leaves.clear();
-        self.descend(self.root, k);
-        let leaves = std::mem::take(&mut self.round_leaves);
-        self.stats.leaves += leaves.len() as u64;
-
-        // The tips: the unexpanded leaves and their siblings.
-        let mut tips = Vec::with_capacity(2 * leaves.len());
-        for &(b, parent, c) in &leaves {
-            self.add_tip(&mut tips, b, parent);
-            let sibling = self.exps[self.g.nodes[parent].exp as usize][0].children[1 - c as usize];
-            self.add_tip(&mut tips, sibling, parent);
-        }
-        // Their expansions are planned in parallel, against the search graph as it was before the round, then applied
-        // in the order of the tips: the search does not depend on the number of threads.
-        let mut plans = std::mem::take(&mut self.plans);
-        if plans.len() < tips.len() {
-            plans.resize_with(tips.len(), Plan::default);
-        }
-        match &self.crew {
-            Some(crew) if tips.len() > 1 => {
-                let mut scratches = std::mem::take(&mut self.scratches);
-                scratches.resize_with(crew.workers(), || Scratch::new(&self.data));
-                let (scratches_ptr, plans_ptr) = (SendPtr(scratches.as_mut_ptr()), SendPtr(plans.as_mut_ptr()));
-                let this = &*self;
-                // Worker w uses scratches[w] only, item i writes plans[i] only: no two threads access the same buffer.
-                crew.run(tips.len(), &|w, i| unsafe {
-                    let (b, parent) = tips[i];
-                    this.plan(b, Some(parent), &mut *scratches_ptr.get().add(w), &mut *plans_ptr.get().add(i));
-                });
-                self.scratches = scratches;
-            }
-            _ => {
-                let mut s = std::mem::take(&mut self.scratch);
-                for (i, &(b, parent)) in tips.iter().enumerate() {
-                    self.plan(b, Some(parent), &mut s, &mut plans[i]);
-                }
-                self.scratch = s;
-            }
-        }
-        let shared = tips.len() > 1;
-        for plan in &plans[..tips.len()] {
-            self.apply(plan, shared);
-        }
-        self.plans = plans;
-        let expansions = tips.len() as u64;
-        count_round(&mut self.stats, expansions);
-
-        let mut internal = std::mem::take(&mut self.round_internal);
-        internal.sort_by(|a, b| b.1.cmp(&a.1)); // Stable: decreasing depth.
-        for &(p, _) in &internal {
-            self.update_parent(p);
-            if self.g.nodes[p].complete() {
-                self.compact(p);
-            }
-        }
-        self.round_internal = internal;
-        self.round_leaves = leaves;
-    }
-
-    fn root_complete(&self) -> bool {
-        self.g.nodes[self.root].complete()
-    }
-
-    fn n_nodes(&self) -> usize {
-        self.g.len()
-    }
-
-    fn pending_growth(&self, headroom: usize) -> u64 {
-        self.g.pending_growth(headroom) + pending_vec_growth(&self.exps, headroom)
-    }
-
-    /// One iteration of solve_binary: the selected branch and its sibling are expanded, then the values are
-    /// backpropagated.
-    fn step(&mut self) {
-        self.select();
-        let path = std::mem::take(&mut self.path);
-        let b = path[path.len() - 1];
-        let parent = path[path.len() - 2];
-        let top = self.exps[self.g.nodes[parent].exp as usize][0];
-        let sibling = top.children[1 - top.key as usize];
-        if !self.g.nodes[b].complete() {
-            self.expand(b, Some(parent));
-        }
-        let s = self.g.nodes[sibling];
-        if !s.complete() && s.exp == NONE {
-            self.expand(sibling, Some(parent));
-        }
-        self.backpropagate(&path);
-        self.path = path;
-    }
-}
-
-impl<const W: usize> Engine for BinarySearch<W> {
+impl Engine for BinarySearch {
     fn solve(&mut self, lambd: f64, lim: &Limits, cb: &mut dyn FnMut(Event) -> bool) -> SolveResult {
-        self.p.lambd = lambd;
-        self.threads = lim.threads;
-        // The workers of the batch search, for the duration of the search.
-        if self.root == NONE {
-            self.initialise();
+        let opts = lim.binary;
+        self.g = Some(Graph::new(&self.data, lambd, self.max_depth, opts));
+        self.subtrees.clear();
+        self.tree = None;
+        self.stats = Stats::default();
+        let start = Instant::now();
+        let deadline = start + Duration::from_secs_f64(lim.time_limit.clamp(0.0, 1e9));
+        let threshold = lim.memory_limit.map(|m| if opts.dfs_switch { m.saturating_sub(opts.switch_margin) } else { m });
+        let print_iter = lim.print_iter.max(1);
+        let (mut i, mut status) = (0u64, None);
+        let mut switched = false;
+        {
+            let (data, zobrist) = (&self.data, &self.zobrist);
+            let g = self.g.as_mut().unwrap();
+            while !g.nodes[0].complete {
+                if i >= lim.n {
+                    status = Some(Status::Incomplete);
+                    break;
+                }
+                i += 1;
+                g.step(data, zobrist);
+                if i & 1023 == 0 && !cb(Event::Tick) {
+                    status = Some(Status::Interrupted);
+                    break;
+                }
+                if i % print_iter == 0 && !cb(Event::Progress(i)) {
+                    status = Some(Status::Interrupted);
+                    break;
+                }
+                if i & 127 == 0 {
+                    if Instant::now() > deadline {
+                        status = Some(Status::TimeOut);
+                        break;
+                    }
+                    if threshold.is_some_and(|t| footprint().is_some_and(|f| f > t)) {
+                        if opts.dfs_switch {
+                            switched = true;
+                        } else {
+                            status = Some(Status::MemoryLimit);
+                        }
+                        break;
+                    }
+                }
+            }
         }
-        self.crew = (lim.batch > 1 && lim.threads != 1).then(|| Crew::new(lim.threads));
-        let result = run(self, lim, cb);
-        self.crew = None;
-        result
+        self.stats.expansions = self.g.as_ref().unwrap().expansions;
+        if switched {
+            self.stats.switched = true;
+            self.stats.switch_time = start.elapsed().as_secs_f64();
+            if self.dfs_rounds(lim, lambd, deadline, cb) {
+                status = Some(Status::Interrupted);
+            }
+        }
+        let complete = self.g.as_ref().unwrap().nodes[0].complete;
+        let status = if complete { Status::Complete } else { status.unwrap_or(Status::TimeOut) };
+        self.build_tree(lambd, opts.greedy && status != Status::Complete);
+        SolveResult { iterations: i + self.stats.rounds, status }
     }
 
     fn root_complete(&self) -> bool {
-        self.root != NONE && self.g.nodes[self.root].complete()
+        self.g.as_ref().is_some_and(|g| g.nodes[0].complete)
     }
 
     fn n_nodes(&self) -> usize {
-        self.g.len()
+        self.g.as_ref().map_or(0, |g| g.nodes.len())
     }
 
     fn tree(&self) -> Vec<TreeNode> {
-        if self.root == NONE {
-            return vec![TreeNode { attribute: None, children: Vec::new(), pred: 0, depth: 0 }];
+        match &self.tree {
+            Some(t) => t.clone(),
+            None => {
+                let k = (0..self.data.n_classes).max_by_key(|&k| (bits::popcount(self.data.class(k)), std::cmp::Reverse(k))).unwrap_or(0);
+                vec![TreeNode { attribute: None, children: Vec::new(), pred: k as u32, depth: 0 }]
+            }
         }
-        let nodes = &self.g.nodes;
-        extract_tree(
-            self.root,
-            |b| {
-                let n = &nodes[b];
-                if n.terminal() || n.exp == NONE || n.attribute_opt == NO_ATTRIBUTE || self.exps[n.exp as usize].is_empty() {
-                    return None;
+    }
+
+    fn export(&self) -> Vec<NodeExport> {
+        let Some(g) = &self.g else { return Vec::new() };
+        let n_total = self.data.n_total as f64;
+        (0..g.nodes.len() as u32)
+            .map(|b| {
+                let n = &g.nodes[b as usize];
+                let mut lits = g.lits(b);
+                lits.sort_unstable();
+                NodeExport {
+                    lits,
+                    value: n.ub,
+                    value_greedy: n.lb,
+                    value_terminal: n.term as f64 / n_total,
+                    complete: n.complete,
+                    terminal: n.complete && n.best == NONE,
+                    attribute_opt: (n.exp != NONE && n.best != NONE).then(|| g.splits[n.exp as usize][n.best as usize].attribute as usize),
+                    has_children: n.exp != NONE,
+                    pred: 0,
                 }
-                let e = self.exps[n.exp as usize].iter().find(|e| e.attribute == n.attribute_opt)?;
-                Some((n.attribute_opt as usize, e.children.to_vec()))
-            },
-            |b| (nodes[b].pred as u32, nodes[b].depth()),
-        )
+            })
+            .collect()
     }
 
     fn stats(&self) -> Stats {
         self.stats
-    }
-
-    fn export(&self) -> Vec<NodeExport> {
-        let n_total = self.p.n_total;
-        self.g
-            .nodes
-            .iter()
-            .map(|n| NodeExport {
-                lits: n.id.bits(),
-                value: n.value,
-                value_greedy: n.value_greedy,
-                value_terminal: n.value_terminal(n_total),
-                complete: n.complete(),
-                terminal: n.terminal(),
-                attribute_opt: (n.attribute_opt != NO_ATTRIBUTE).then_some(n.attribute_opt as usize),
-                has_children: n.exp != NONE && !self.exps[n.exp as usize].is_empty(),
-                pred: n.pred as u32,
-            })
-            .collect()
     }
 }

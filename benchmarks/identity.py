@@ -6,6 +6,11 @@ leaves, accuracy, objective, tree) and a hash of every node of the final search 
 attribute, prediction). Two implementations explore the same search if their lines are equal.
 Ids are put in a canonical form so that implementations with different id formats can be compared; with the Rust
 implementation, the branches are those exported by the search graph (branches_rs.Search.export).
+
+Measures the classic search of Branches (branch classic-branches): on this branch the search with the binary
+encodings is hybrid Branches (README, "Hybrid search"), which explores a different search graph from the Python
+implementation, so the fingerprints of the binary experiments no longer match; the results in the README and in
+results/ were obtained with the classic search.
 """
 import sys, os, io, re, json, hashlib, argparse, contextlib, gc
 p = argparse.ArgumentParser()

@@ -21,8 +21,80 @@ pub struct Limits {
     /// up to k leaves of the best partial solution tree, expands them, then backpropagates level by level (see
     /// Stepper::step_batch). With k = 1, the batch search is the serial one.
     pub batch: usize,
-    /// Batch search: number of threads planning the expansions of a round (0: as many as cores).
+    /// Batch search (multiway splits): number of threads planning the expansions of a round (0: as many as cores).
+    /// Binary splits: number of threads of the depth-first search after the switch (0: as many as cores).
     pub threads: usize,
+    /// Options of the search with binary splits (see binary.rs); the search with multiway splits ignores them.
+    pub binary: BinaryOptions,
+}
+
+/// How the search with binary splits identifies a branch in its memo.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Key {
+    /// A 128-bit hash of its examples and depth: two paths reaching the same examples share the branch.
+    Examples,
+    /// A 128-bit hash of the literals of its path.
+    Literals,
+}
+
+/// Which child of the selected split the search with binary splits goes into (the incomplete one with the largest
+/// score).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ChildRule {
+    /// The largest gap between its upper and lower bounds: the child whose value can drop the most.
+    Gap,
+    /// The most examples.
+    Examples,
+    /// The largest upper bound.
+    Upper,
+    /// The largest lower bound (the value of the best tree found below it).
+    Lower,
+    /// The lowest lower bound: the rule of the classic search of Branches.
+    LowestLower,
+}
+
+impl Key {
+    pub fn parse(s: &str) -> Result<Key, String> {
+        match s {
+            "examples" => Ok(Key::Examples),
+            "literals" => Ok(Key::Literals),
+            _ => Err("key must be 'examples' or 'literals'.".into()),
+        }
+    }
+}
+
+impl ChildRule {
+    pub fn parse(s: &str) -> Result<ChildRule, String> {
+        match s {
+            "gap" => Ok(ChildRule::Gap),
+            "examples" => Ok(ChildRule::Examples),
+            "upper" => Ok(ChildRule::Upper),
+            "lower" => Ok(ChildRule::Lower),
+            "lowest_lower" => Ok(ChildRule::LowestLower),
+            _ => Err("child_rule must be 'gap', 'examples', 'upper', 'lower' or 'lowest_lower'.".into()),
+        }
+    }
+}
+
+/// Options of the search with binary splits.
+#[derive(Clone, Copy, Debug)]
+pub struct BinaryOptions {
+    pub key: Key,
+    pub child_rule: ChildRule,
+    /// With a memory limit: switch to depth-first search at the tips of the best partial solution tree once the memory
+    /// reaches the limit minus `switch_margin` bytes, rather than stopping at the limit.
+    pub dfs_switch: bool,
+    pub switch_margin: u64,
+    /// Total size in bytes of the memos of the depth-first search (one per thread, cleared when full).
+    pub memo: u64,
+    /// At the end of the search, complete each tip of the tree returned that is not solved with a greedy subtree.
+    pub greedy: bool,
+}
+
+impl Default for BinaryOptions {
+    fn default() -> Self {
+        BinaryOptions { key: Key::Examples, child_rule: ChildRule::Gap, dfs_switch: true, switch_margin: 2 << 30, memo: 1 << 30, greedy: true }
+    }
 }
 
 /// Numbers of the THREADS threads whose parallel runtime is estimated by Stats::rounds_threads.
@@ -38,6 +110,14 @@ pub struct Stats {
     /// Sum over the rounds of ceil(expansions of the round / threads), for each number of THREADS: the number of
     /// expansion steps of a parallel search with that many threads, if all expansions took the same time.
     pub rounds_threads: [u64; 4],
+    /// Search with binary splits: whether it switched to depth-first search, when (seconds), its rounds, the tips they
+    /// solved, the expansions of the depth-first search, and the tips completed with a greedy subtree at the end.
+    pub switched: bool,
+    pub switch_time: f64,
+    pub rounds: u64,
+    pub tips_solved: u64,
+    pub dfs_expansions: u64,
+    pub greedy_tips: u64,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -184,7 +264,7 @@ pub fn build(data: Data, max_depth: Option<u32>) -> Result<Box<dyn Engine>, Stri
         ($w:literal) => {
             match data.encoding {
                 Encoding::Ordinal => Box::new(OrdinalSearch::<$w>::new(data, max_depth)) as Box<dyn Engine>,
-                Encoding::Binary | Encoding::Multi => Box::new(BinarySearch::<$w>::new(data, max_depth)) as Box<dyn Engine>,
+                Encoding::Binary | Encoding::Multi => Box::new(BinarySearch::new(data, max_depth)) as Box<dyn Engine>,
             }
         };
     }

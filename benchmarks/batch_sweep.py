@@ -10,6 +10,10 @@ the peak memory (macOS: peak physical footprint, from /usr/bin/time -l) and the 
 By default, the experiments that the serial Rust search completes; --all for all the experiments.
 
 Usage: uv run python benchmarks/batch_sweep.py --out benchmarks/output/batch_sweep.jsonl [--batches 0 1 2 4 ...] [--threads 4] [--all] [names...]
+
+Measures the classic search of Branches (branch classic-branches): on this branch the search with the binary
+encodings is hybrid Branches (README, "Hybrid search"), which has no batch search (batch applies to the ordinal
+encoding only); the results in the README and in results/ were obtained with the classic search.
 """
 import os, re, sys, json, time, argparse, subprocess
 import pandas as pd
