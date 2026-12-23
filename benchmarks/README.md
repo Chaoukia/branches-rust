@@ -4,6 +4,11 @@ Tools used to validate and measure the implementations against each other: the m
 against the original one, and the Rust implementation against the Python one (branch `main`). Run them from the root
 of the repository; their outputs go to `benchmarks/output/` (ignored by git), unless `BENCH_OUT` says otherwise.
 
+These tools measure the classic search of Branches (branch `classic-branches`), with which all the results in the
+README and in `results/` were obtained. On this branch, the search with the binary encodings is hybrid Branches (README,
+"Hybrid search"): it has no batch search and does not explore the same search graph as the Python implementation, so
+`identity.py`, `validate.sh` and the batch scripts apply to the ordinal encoding only, or to the branch `classic-branches`.
+
 | Script | Purpose |
 |---|---|
 | `compare_full.py` | Runs every experiment of `src/experiments.py` (300 s time limit) with the original implementation (extracted from git at `--original_ref`) and the current one (`--labels` names the two versions; `--skip_original` runs the current one only, `--batch` and `--threads` select the batch search), each in its own process, recording the solution, the runtime and the peak memory (physical footprint, sampled every second, and the process' own peak RSS). With `--graceful`, a run reaching the memory limit is stopped as at the time limit and reports the best tree found so far (otherwise it is killed). Shows a progress bar. |

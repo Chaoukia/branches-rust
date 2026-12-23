@@ -12,6 +12,10 @@ best Decision Tree found so far is reported (see run_experiment.py); the parent 
 previous run of the comparison if --eta_from is given).
 
 Usage: uv run python benchmarks/compare_full.py --out results.jsonl [--limit_gb 16] [--graceful] [--eta_from old.jsonl] [names...]
+
+Measures the classic search of Branches (branch classic-branches): on this branch the search with the binary
+encodings is hybrid Branches (README, "Hybrid search"), which does not reproduce the search graph of the Python
+implementation, nor take batch; the results in the README and in results/ were obtained with the classic search.
 """
 import os, re, sys, json, time, ctypes, ctypes.util, subprocess, argparse, tempfile
 p = argparse.ArgumentParser(); p.add_argument('--out', required=True); p.add_argument('--limit_gb', type=float, default=16)
