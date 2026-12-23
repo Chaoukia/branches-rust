@@ -25,6 +25,13 @@ from sklearn.utils.validation import check_is_fitted, validate_data
 from ._search import Branches
 
 
+def _fmt(v):
+    """A category or threshold as text: integers without a decimal point."""
+    if isinstance(v, (float, np.floating)) and float(v).is_integer():
+        return str(int(v))
+    return '%g' % v if isinstance(v, (float, np.floating)) else str(v)
+
+
 def _quantile_thresholds(column, n_quantiles):
     """The thresholds of a numerical column: its distinct quantiles 1/n, ..., (n-1)/n, below its maximum (a threshold
     at the maximum would give a constant indicator)."""
@@ -265,16 +272,16 @@ class BranchesClassifier(ClassifierMixin, BaseEstimator):
         for j, kind in enumerate(self._kinds_):
             if kind == 'numerical':
                 values = _quantile_thresholds(features[j], self.n_quantiles)
-                self.encoded_features_.extend('%s > %g' % (names[j], t) for t in values)
+                self.encoded_features_.extend('%s > %s' % (names[j], _fmt(t)) for t in values)
                 self._source_.extend([j] * len(values))
                 numerical.append(names[j])
             else:
                 values = np.unique(features[j])
                 if kind == 'binary':
-                    self.encoded_features_.append('%s == %s' % (names[j], values[-1]))
+                    self.encoded_features_.append('%s == %s' % (names[j], _fmt(values[-1])))
                     self._source_.append(j)
                 elif self.categorical == 'onehot':
-                    self.encoded_features_.extend('%s == %s' % (names[j], v) for v in values)
+                    self.encoded_features_.extend('%s == %s' % (names[j], _fmt(v)) for v in values)
                     self._source_.extend([j] * len(values))
                 else:
                     if len(values) > 64:
@@ -283,9 +290,11 @@ class BranchesClassifier(ClassifierMixin, BaseEstimator):
                     self._source_.append(j)
             self._values_.append(values)
         if numerical:
-            warnings.warn('Branches does not handle numerical features natively yet: the features %s were binarized with a quantile discretizer '
+            listed = ', '.join(map(str, numerical[:5])) + (', ...' if len(numerical) > 5 else '')
+            warnings.warn('Branches does not handle numerical features natively yet: %d feature%s (%s) %s binarized with a quantile discretizer '
                           '(QuantileBinarizer, %d quantiles per feature). Pass binary or categorical features, or set categorical_features, to avoid this.'
-                          % (', '.join(map(str, numerical)), self.n_quantiles), UserWarning, stacklevel=2)
+                          % (len(numerical), 's' if len(numerical) > 1 else '', listed, 'were' if len(numerical) > 1 else 'was', self.n_quantiles),
+                          UserWarning, stacklevel=2)
 
         Xe = self._encode(X)
         if self.categorical == 'ordinal' and any(k == 'categorical' for k in self._kinds_):
@@ -354,6 +363,31 @@ class BranchesClassifier(ClassifierMixin, BaseEstimator):
         X = validate_data(self, X, dtype=None, reset=False)
         return self.classes_[self._predict_codes(self._encode(X))]
 
+    def plot_tree(self, show_classes=True):
+        """
+        The tree as an nltk Tree (needs the optional dependencies nltk and svgling: pip install branches-tree[plot]),
+        displayed by Jupyter or drawn with svgling.draw_tree(tree). Each edge is labelled with its condition on the
+        original features (e.g. 'safety = high' and 'safety ≠ high', 'x0 > 0.5' and 'x0 ≤ 0.5'), each leaf with its
+        class if show_classes.
+        """
+        check_is_fitted(self)
+        from ._search import _plotting
+        Tree, _ = _plotting()
+
+        def subtree(i):
+            f = self.tree_feature_[i]
+            if f < 0:
+                return ['y = %s' % self.classes_[self.tree_value_[i]]] if show_classes else []
+            name, j = self.encoded_features_[f], self._source_[f]
+            children = [c for c in self.tree_children_[i] if c >= 0]
+            if self.encoding_ == 'ordinal' and self._kinds_[j] == 'categorical':
+                labels = ['%s = %s' % (name, _fmt(v)) for v in self._values_[j]]
+            else:   # Binary split: the left child (False) first, as the search orders them.
+                labels = [name.replace(' == ', ' ≠ ').replace(' > ', ' ≤ '), name.replace(' == ', ' = ')]
+            return [Tree(label, subtree(c)) for label, c in zip(labels, children)]
+
+        return Tree('', subtree(0))
+
     def export_text(self):
         """The tree as text, one line per node, with the encoded features."""
         check_is_fitted(self)
@@ -370,7 +404,7 @@ class BranchesClassifier(ClassifierMixin, BaseEstimator):
             lines.append(prefix + name)
             if self.encoding_ == 'ordinal' and self._kinds_[j] == 'categorical':
                 for v, c in zip(self._values_[j], children):   # Multiway split: one child per category.
-                    visit(c, indent + 1, '= %s: ' % v)
+                    visit(c, indent + 1, '= %s: ' % _fmt(v))
             else:
                 visit(children[1], indent + 1, 'True: ')
                 visit(children[0], indent + 1, 'False: ')

@@ -56,7 +56,7 @@ To add or upgrade a dependency, use ```uv add <package>``` or ```uv lock --upgra
     ├── examples                     # Scripts and notebook using the package.
     │   ├── experiments.py           # Runs the main experiments.
     │   ├── train.py                 # Trains Branches from the command line.
-    │   └── tutorial.ipynb           # Tutorial notebook (low-level interface).
+    │   └── tutorial.ipynb           # Tutorial notebook (BranchesClassifier).
     ├── tests                        # Tests of the package (pytest).
     ├── trees                        # SVG files of optimal sparse decision trees.
     ├── pyproject.toml               # The package: metadata, dependencies, build with maturin.
@@ -80,6 +80,7 @@ X, y = data[:, :-1], data[:, -1]
 clf = BranchesClassifier(lambd=0.01, max_depth=None, time_limit=300).fit(X, y)
 print(clf.proven_optimal_, clf.objective_, clf.n_splits_, clf.score(X, y))   # True 0.94 6 1.0
 print(clf.export_text())
+clf.plot_tree()   # The tree as an nltk tree (pip install branches-tree[plot]), drawn by Jupyter or svgling.draw_tree.
 ```
 
 After fitting, ```status_``` says how the search ended (```'complete'``` when the tree is proven optimal, ```'timeout'``` or ```'memory'``` otherwise), and ```encoded_features_``` describes the features given to the search, as numbered in the tree.
@@ -158,7 +159,7 @@ alg.solve(lambd=0.01, n=None, print_iter=10000, time_limit=300, memory_limit=16)
 
 The search can be interrupted with Ctrl-C (or the stop button of Jupyter); it can also be continued by calling ```solve``` again, for example after a time out.
 
-The tutorial notebook ```examples/tutorial.ipynb``` contains more examples on how to use Branches, especially with its micro-optimisation techniques that allow for significant computational gains. Open it with:
+The tutorial notebook ```examples/tutorial.ipynb``` shows ```BranchesClassifier``` on MONK 1 (binary and multiway splits), Car Evaluation (string features, model selection with ```GridSearchCV```) and the breast cancer data of scikit-learn (numerical features), with the plots of the trees. Open it with:
 ```
 uv run jupyter lab examples/tutorial.ipynb
 ```
