@@ -1,5 +1,5 @@
 """
-Batch search: sweep of the batch size k on the experiments of src/experiments.py, with the command-line runner of
+Batch search: sweep of the batch size k on the experiments of examples/experiments.py, with the command-line runner of
 rust/ (no Python in the timed process).
 
 For each experiment and each batch size (0: the serial search; -1: all the tips of the best partial solution tree),
@@ -25,7 +25,7 @@ p.add_argument('--all', action='store_true', help='All the experiments, includin
 p.add_argument('names', nargs='*')
 args = p.parse_args()
 B = os.path.dirname(os.path.abspath(__file__)); R = os.path.dirname(B)
-sys.path.insert(0, os.path.join(R, 'src'))
+sys.path.insert(0, os.path.join(R, 'examples'))
 from experiments import arguments
 
 BIN = os.path.join(R, 'rust', 'target', 'release', 'branches')

@@ -1,6 +1,6 @@
 //! Branches: Efficiently Seeking Optimal Sparse Decision Trees with AO*. The search, in Rust.
 //!
-//! The Python package `branches_rs` (feature `python`) exposes it to src/branches.py.
+//! The extension module `branches._core` (feature `python`) exposes it to the Python package in python/branches.
 
 pub mod arena;
 pub mod binary;

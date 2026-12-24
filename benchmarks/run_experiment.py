@@ -17,7 +17,7 @@ p.add_argument('--batch', type=int, default=None, help='Batch search (Rust imple
 p.add_argument('--threads', type=int, default=0, help='Threads of the batch search (0: as many as cores).')
 args = p.parse_args()
 args.src = os.path.abspath(args.src)   # Before changing directory.
-sys.path.insert(0, args.src); os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'src'))
+sys.path.insert(0, args.src); os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'examples'))
 import numpy as np
 from branches import Branches
 from experiments import arguments

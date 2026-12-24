@@ -1,9 +1,10 @@
 import svgling
 import argparse
 import pandas as pd
-from branches import *
+import numpy as np
+from branches import Branches, retrieve_depth
+from branches._memory import memory_report, memory_summary
 from time import time
-from memory_usage import memory_report, memory_summary
 
 def summary(data, lambd=0.01, n=None, print_iter=10000, time_limit=300, encoding='ordinal', max_depth=np.inf, show_classes=True, compact=True, bit_vectors='none', memory_limit=None):
     alg = Branches(data, encoding, max_depth, bit_vectors)

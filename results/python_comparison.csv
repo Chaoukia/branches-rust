@@ -1,0 +1,21 @@
+Experiment,Implementation,Status,Iterations,Runtime,Peak memory (GB),Objective
+tictactoe,Python,completed,812608,47.374,10.733,0.8507202505219207
+tictactoe,Current,completed,2370998,6.199,1.499,0.8507202505219207
+careval,Python,completed,456452,19.277,3.643,0.8526620370370371
+careval,Current,completed,709360,1.42,0.329,0.8526620370370371
+nursery,Python,completed,166044,13.336,2.971,0.8126851851851853
+nursery,Current,completed,393560,2.104,0.42,0.8126851851851853
+mushroom,Python,completed,36823,45.537,4.788,0.9552289512555391
+mushroom,Current,completed,58108,0.534,0.361,0.9552289512555391
+mushroom-f,Python,memory limit (18 GB),178299,171.349,18.001,0.9452289512555391
+mushroom-f,Current,completed,470117,4.112,1.968,0.9452289512555391
+krvskp,Python,memory limit (18 GB),245599,95.445,18.003,0.9008635794743429
+krvskp,Current,completed,1039974,7.29,1.962,0.9008635794743429
+lymph,Python,memory limit (18 GB),325399,65.722,18.0,0.8321621621621622
+lymph,Current,time limit (300 s),9024664,300.012,16.504,0.8391891891891892
+lymph-f,Python,memory limit (18 GB),526699,61.397,18.003,0.8154054054054054
+lymph-f,Current,time limit (300 s),15712834,300.001,16.726,0.825945945945946
+balance,Python,completed,1993643,75.858,11.476,0.7692
+balance,Current,completed,3047972,6.138,0.7,0.7692
+balance-f,Python,completed,676149,17.428,1.887,0.6731999999999999
+balance-f,Current,completed,623305,0.793,0.208,0.6731999999999999

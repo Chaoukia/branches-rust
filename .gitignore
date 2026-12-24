@@ -3,3 +3,7 @@
 __pycache__
 .venv
 benchmarks/output
+# The Rust extension built into the package by maturin (uv sync, maturin develop).
+python/branches/*.so
+python/branches/*.pyd
+.pytest_cache

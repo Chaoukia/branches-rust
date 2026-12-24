@@ -1,18 +1,27 @@
 """
-Branches: Efficiently Seeking Optimal Sparse Decision Trees with AO*.
+The low-level interface of Branches: the class Branches, on integer data whose last column is the class.
 
-The search runs in Rust (the extension module branches_rs, built from rust/): this module only prepares the data,
-reports the progress of the search and retrieves, predicts with and plots the Decision Tree it returns.
+The search runs in Rust (the extension module branches._core, built from rust/): this module only prepares the data,
+reports the progress of the search and retrieves, predicts with and plots the Decision Tree it returns. Plotting needs
+the optional dependencies nltk and svgling (pip install branches-tree[plot]).
 """
 
 import warnings
 import numpy as np
-import svgling
 from collections import deque
-from nltk import Tree
 from time import time
-from memory_usage import memory_report, memory_summary
-import branches_rs
+from ._memory import memory_report, memory_summary
+from . import _core
+
+
+def _plotting():
+    """The plotting modules (nltk's Tree, svgling), which are optional dependencies."""
+    try:
+        import svgling
+        from nltk import Tree
+    except ImportError as e:
+        raise ImportError('Plotting Decision Trees needs nltk and svgling: pip install branches-tree[plot]') from e
+    return Tree, svgling
 
 
 class Node:
@@ -60,7 +69,7 @@ class Lattice:
         """
         Attributes & Parameters
         -----------------------
-        search       : branches_rs.Search, the search graph.
+        search       : branches._core.Search, the search graph.
         encoding     : String in {'ordinal', 'binary', 'multi'}.
         categories   : List of Ints, the number of categories of each attribute (2 for the binary encodings).
         n_attributes : Int, the number of attributes.
@@ -202,6 +211,7 @@ class Lattice:
         nltk tree object, visualize the optimal Decision Tree.
         """
 
+        Tree, _ = _plotting()
         return Tree.fromstring(self.build_string(show_classes, compact))
 
 
@@ -262,7 +272,7 @@ class Branches:
             categories = [2] * n_attributes
 
         rust_max_depth = None if max_depth == np.inf else max(0, int(np.ceil(max_depth)))   # depth < max_depth.
-        self.search = branches_rs.Search(data.tobytes(), data.shape[0], data.shape[1], encoding, rust_max_depth)
+        self.search = _core.Search(data.tobytes(), data.shape[0], data.shape[1], encoding, rust_max_depth)
         self.lattice = Lattice(self.search, encoding, categories, n_attributes)
         self.dict_branches = SearchGraphSize(self.search)
 
@@ -401,6 +411,7 @@ class Branches:
         """
 
         tree = self.lattice.plot_tree(show_classes)
+        _, svgling = _plotting()
         svgling.draw_tree(tree).saveas("../trees/"+file_name, pretty=True)
 
 def retrieve_depth(branches):

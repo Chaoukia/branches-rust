@@ -1,4 +1,4 @@
-//! The Python module `branches_rs`: the class `Search`, used by src/branches.py.
+//! The Python extension module `branches._core`: the class `Search`, used by python/branches/_search.py.
 
 use crate::data::{Data, Encoding};
 use crate::engine::{build, BinaryOptions, ChildRule, Engine, Event, Key, Limits};
@@ -7,7 +7,7 @@ use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 
 /// The search graph of Branches.
-#[pyclass(unsendable, module = "branches_rs")]
+#[pyclass(unsendable, module = "branches._core")]
 struct Search {
     engine: Option<Box<dyn Engine>>,
 }
@@ -153,7 +153,7 @@ impl Search {
 }
 
 #[pymodule]
-fn branches_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
+fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Search>()?;
     Ok(())
 }

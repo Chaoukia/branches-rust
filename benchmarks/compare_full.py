@@ -1,5 +1,5 @@
 """
-Full comparison of the original implementation and the current one on all the experiments of src/experiments.py.
+Full comparison of the original implementation and the current one on all the experiments of examples/experiments.py.
 
 Each experiment runs exactly as in experiments.py (time limit of 300 s), in its own process, once with the original
 implementation (extracted from git) and once with the working tree. The parent process samples the physical footprint
@@ -28,7 +28,7 @@ p.add_argument('--threads', type=int, default=0, help='Current (Rust) implementa
 p.add_argument('names', nargs='*')
 args = p.parse_args()
 B = os.path.dirname(os.path.abspath(__file__)); R = os.path.dirname(B)
-sys.path.insert(0, os.path.join(R, 'src'))
+sys.path.insert(0, os.path.join(R, 'examples'))
 from experiments import arguments
 
 # Original sources, extracted from git next to the results.
@@ -53,7 +53,7 @@ def python_child(proc):
 
 limit = (args.limit_gb + (2 if args.graceful else 0)) * 1024**3   # Hard kill: at the limit, or 2 GB above it as a safety net.
 label_original, label_current = args.labels.split(',')
-versions = ([] if args.skip_original else [(label_original, ORIG)]) + [(label_current, os.path.join(R, 'src'))]
+versions = ([] if args.skip_original else [(label_original, ORIG)]) + [(label_current, os.path.join(R, 'examples'))]
 todo = [(name, version, src) for name in (args.names or list(arguments)) for version, src in versions]
 if args.resume and os.path.exists(args.out):   # Runs already recorded.
     done_runs = {(r['name'], r['version']) for r in map(json.loads, open(args.out))}
