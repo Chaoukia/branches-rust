@@ -26,9 +26,9 @@ jobs:
         platform:
           - { name: linux-x86_64, runner: ubuntu-latest, target: x86_64, test: true }
           - { name: linux-aarch64, runner: ubuntu-24.04-arm, target: aarch64, test: true }
-          - { name: macos-arm64, runner: macos-latest, target: aarch64, test: true }
-          # Intel Macs: cross-compiled on an Apple Silicon runner, so the wheel cannot be tested there.
-          - { name: macos-x86_64, runner: macos-latest, target: x86_64, test: false }
+          # Both macOS wheels on one Apple Silicon runner (they are scarce): Apple Silicon, built and tested, then Intel,
+          # cross-compiled in a later step (it cannot be tested on this runner).
+          - { name: macos, runner: macos-latest, target: aarch64, test: true }
           - { name: windows-x64, runner: windows-latest, target: x64, test: true }
     steps:
       - uses: actions/checkout@v4
@@ -47,6 +47,12 @@ jobs:
         run: |
           python -m pip install dist/*.whl pytest
           python -m pytest tests -q
+      - name: Build the wheel for Intel Macs (cross-compiled)
+        if: matrix.platform.name == 'macos'
+        uses: PyO3/maturin-action@v1
+        with:
+          target: x86_64
+          args: --release --out dist
       - uses: actions/upload-artifact@v4
         with:
           name: wheel-${{ matrix.platform.name }}
